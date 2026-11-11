@@ -1,0 +1,3327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Star Sentinel</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+</style>
+</head>
+<body>
+<canvas id="c" width="960" height="640"></canvas>
+<script>
+"use strict";
+// ============================================================
+//  SETUP
+// ============================================================
+const W = 960, H = 640;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+function resize() {
+  let s = Math.min(innerWidth / W, innerHeight / H);
+  if (s >= 1) s = Math.floor(s);          // integer scaling keeps pixels crisp
+  cv.style.width = (W * s) + 'px';
+  cv.style.height = (H * s) + 'px';
+}
+addEventListener('resize', resize);
+resize();
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const overlap = (x1, y1, w1, h1, x2, y2, w2, h2) =>
+  Math.abs(x1 - x2) * 2 < w1 + w2 && Math.abs(y1 - y2) * 2 < h1 + h2;
+
+// ============================================================
+//  PIXEL FONT (3x5)
+// ============================================================
+const FONT = {
+  A:'010101111101101', B:'110101110101110', C:'011100100100011', D:'110101101101110',
+  E:'111100110100111', F:'111100110100100', G:'011100101101011', H:'101101111101101',
+  I:'111010010010111', J:'001001001101010', K:'101101110101101', L:'100100100100111',
+  M:'101111111101101', N:'110101101101101', O:'010101101101010', P:'110101110100100',
+  Q:'010101101110011', R:'110101110101101', S:'011100010001110', T:'111010010010010',
+  U:'101101101101111', V:'101101101101010', W:'101101111111101', X:'101101010101101',
+  Y:'101101010010010', Z:'111001010100111',
+  '0':'111101101101111', '1':'010110010010111', '2':'110001010100111', '3':'110001010001110',
+  '4':'101101111001001', '5':'111100110001110', '6':'011100111101111', '7':'111001010010010',
+  '8':'111101111101111', '9':'111101111001110',
+  '!':'010010010000010', '-':'000000111000000', '/':'001001010100100', '.':'000000000000010',
+  ':':'000010000010000', ',':'000000000010100', ' ':'000000000000000',
+  '+':'000010111010000', '>':'100010001010100', '<':'001010100010001', '?':'110001010000010', '`':'100010000000000', '[':'110100100100110', ']':'011001001001011'
+};
+function drawText(str, x, y, sc, col, align = 'center', shadow = true) {
+  str = String(str).toUpperCase();
+  const w = str.length * 4 * sc - sc;
+  let sx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+  sx = Math.round(sx); y = Math.round(y);
+  const paint = (ox, oy, c) => {
+    ctx.fillStyle = c;
+    for (let n = 0; n < str.length; n++) {
+      const g = FONT[str[n]];
+      if (!g) continue;
+      for (let i = 0; i < 15; i++)
+        if (g[i] === '1') ctx.fillRect(ox + n * 4 * sc + (i % 3) * sc, oy + ((i / 3) | 0) * sc, sc, sc);
+    }
+  };
+  if (shadow) paint(sx + sc, y + sc, '#000');
+  paint(sx, y, col);
+}
+
+// ============================================================
+//  SPRITES (drawn in code)
+// ============================================================
+const PAL = {
+  W:'#fcfcfc', L:'#bcbcbc', B:'#3cbcfc', D:'#0058f8', R:'#f83800', O:'#fca044',
+  Y:'#f8d878', G:'#58d854', g:'#00a800', P:'#d800cc', p:'#940084'
+};
+function makeSprite(rows, pal, s) {
+  const c = document.createElement('canvas');
+  c.width = rows[0].length * s; c.height = rows.length * s;
+  const g = c.getContext('2d');
+  rows.forEach((r, y) => [...r].forEach((ch, x) => {
+    if (ch !== '.') { g.fillStyle = pal[ch] || ch; g.fillRect(x * s, y * s, s, s); }
+  }));
+  return c;
+}
+function solidSprite(rows, col, s) {
+  const pal = {}; for (const k in PAL) pal[k] = col;
+  return makeSprite(rows, pal, s);
+}
+
+const PLAYER_ROWS = [
+  '.....W.....',
+  '....WBW....',
+  '....WBW....',
+  '...WWBWW...',
+  '...WLWLW...',
+  'R..WWWWW..R',
+  'W.WWWWWWW.W',
+  'WWWLWWWLWWW',
+  'WWWWDWDWWWW',
+  'WW..WWW..WW',
+  'W...L.L...W',
+];
+const VANGUARD_ROWS = [   // ship 2: twin cannons on the wings
+  '..W.......W..',
+  '..W.......W..',
+  '.WGW.....WGW.',
+  '.WGW..W..WGW.',
+  '.WWW.WBW.WWW.',
+  '.WWWWWBWWWWW.',
+  'WWWLWWWWWLWWW',
+  'WWWWWgWgWWWWW',
+  'WW.WWWWWWW.WW',
+  'W...WW.WW...W',
+  '....L...L....',
+];
+const STRIKER_ROWS = [    // ship 3: sleek plasma lancer
+  '.....P.....',
+  '.....W.....',
+  '....WPW....',
+  '....WPW....',
+  '...WWPWW...',
+  '...WLWLW...',
+  '..WWWWWWW..',
+  '.pWWWWWWWp.',
+  'pPWWPWPWWPp',
+  'PPWWWWWWWPP',
+  'P..WW.WW..P',
+  '...L...L...',
+];
+const PHOENIX_ROWS = [    // ship 4: heavy missile carrier
+  '.......W.......',
+  '......WYW......',
+  '......WYW......',
+  '.O...WWYWW...O.',
+  '.OW..WLWLW..WO.',
+  '.OWW.WWWWW.WWO.',
+  'ROWWWWWWWWWWWOR',
+  'RWWWLWWYWWLWWWR',
+  '.RWWWWOWOWWWWR.',
+  '..RWW.WWW.WWR..',
+  '...R..L.L..R...',
+  '......L.L......',
+];
+const KESTREL_ROWS = [     // ship 5: swept-wing interceptor
+  '......W......',
+  '.....WBW.....',
+  '.....WBW.....',
+  '....WWBWW....',
+  'B...WLWLW...B',
+  'BB..WWWWW..BB',
+  'WBBWWWWWWWBBW',
+  'WWBWWDWDWWBWW',
+  '.WWWWWWWWWWW.',
+  '..WW.WWW.WW..',
+  '...W.L.L.W...',
+];
+const TEMPEST_ROWS = [     // ship 6: forward-swept fighter
+  'G...........G',
+  'GG....W....GG',
+  '.GW..WGW..WG.',
+  '.GW..WGW..WG.',
+  '..WW.WGW.WW..',
+  '..WWWWWWWWW..',
+  '.WWWLWWWLWWW.',
+  'WWWWWgWgWWWWW',
+  'WGWWWWWWWWWGW',
+  'G..WWW.WWW..G',
+  '....L...L....',
+];
+const WARDEN_ROWS = [      // ship 7: armoured gunboat
+  '......WWW......',
+  '.....WOOOW.....',
+  '.....WOYOW.....',
+  '..W..WWWWW..W..',
+  '.WOW.WLWLW.WOW.',
+  '.WOWWWWWWWWWOW.',
+  'WWOWWWWWWWWWOWW',
+  'WLWWWLWOWLWWWLW',
+  'WWWWWWWWWWWWWWW',
+  '.RWW.WWWWW.WWR.',
+  '..R..L...L..R..',
+];
+const NOVA_ROWS = [        // ship 8: delta-wing striker
+  '.......Y.......',
+  '......WYW......',
+  '......WPW......',
+  '.....WWPWW.....',
+  '....WWLWLWW....',
+  'P..WWWWPWWWW..P',
+  'PP.WWWWWWWWW.PP',
+  'PWWWWWYWYWWWWWP',
+  'PPWWWWWWWWWWWPP',
+  '.pWWW.WWW.WWWp.',
+  '..p..WL.LW..p..',
+  '......L.L......',
+];
+const LEVIATHAN_ROWS = [   // ship 9: heavy cruiser
+  '.......W.......',
+  '......WBW......',
+  '..D...WBW...D..',
+  '..D..WWBWW..D..',
+  '.DWD.WLWLW.DWD.',
+  '.DWDWWWWWWWDWD.',
+  'DDWWWWWBWWWWWDD',
+  'DWWLWWWWWWWLWWD',
+  'DWWWWWDWDWWWWWD',
+  'DWWWWWWWWWWWWWD',
+  '.DDWWW.W.WWWDD.',
+  '..DD.L...L.DD..',
+];
+const SOVEREIGN_ROWS = [   // ship 10: flagship
+  '........Y........',
+  '.......YWY.......',
+  '.......WRW.......',
+  '..Y....WRW....Y..',
+  '..YW..WWWWW..WY..',
+  '.YWW.WWLWLWW.WWY.',
+  '.YWWWWWWYWWWWWWY.',
+  'YWWWWWWWWWWWWWWWY',
+  'YWWLWWWOWOWWWLWWY',
+  'YYWWWWWWWWWWWWWYY',
+  '.YYWW.WWWWW.WWYY.',
+  '..Y...L...L...Y..',
+];
+const SHIP_ROWS = [PLAYER_ROWS, VANGUARD_ROWS, STRIKER_ROWS, PHOENIX_ROWS, KESTREL_ROWS,
+                   TEMPEST_ROWS, WARDEN_ROWS, NOVA_ROWS, LEVIATHAN_ROWS, SOVEREIGN_ROWS];
+const LOCK_ROWS = [
+  '.WWW.',
+  'W...W',
+  'W...W',
+  'WWWWW',
+  'WW.WW',
+  'WW.WW',
+  'WWWWW',
+];
+const SCOUT_ROWS = [
+  'g.......g',
+  'gg.GGG.gg',
+  'GGGGGGGGG',
+  'GG.RGR.GG',
+  'GGGGGGGGG',
+  '.gGGGGGg.',
+  '..g.G.g..',
+  '....g....',
+];
+const GUN_ROWS = [
+  'pp.........pp',
+  'pPP.......PPp',
+  'pPPPPPPPPPPPp',
+  'PPPPYYYYYPPPP',
+  'PPPYYRRRYYPPP',
+  'PPPPYYYYYPPPP',
+  '.pPPPPPPPPPp.',
+  '..pP.PPP.Pp..',
+  '..L..LLL..L..',
+  '.....L.L.....',
+];
+const INTER_ROWS = [      // Interceptor: fast, erratic, dives at you
+  'O.......O',
+  'OO.....OO',
+  'ROO...OOR',
+  'RRROWORRR',
+  '.RRWYWRR.',
+  '..RRWRR..',
+  '...RRR...',
+  '...ORO...',
+  '....O....',
+];
+const PHANTOM_ROWS = [    // Phantom: teleports around, fires spreads
+  '...BBBBB...',
+  '..BWWWWWB..',
+  '.BWDDWDDWB.',
+  'BWWDPWPDWWB',
+  'BWWWWWWWWWB',
+  '.BWWWWWWWB.',
+  '.B.BWBWB.B.',
+  'B..B.B.B..B',
+  '...B...B...',
+  '..B.....B..',
+];
+const DREAD_ROWS = [      // Dreadnought: heavy mini-boss with a laser
+  'LL.......L.......LL',
+  'LLL.....LLL.....LLL',
+  'LLLLLLLLLLLLLLLLLLL',
+  'DLLLLLLRRRRRLLLLLLD',
+  'DDLLLLRROOORRLLLLDD',
+  'DDDLLLROOYOORLLLDDD',
+  '.DDDLLRROOORRLLDDD.',
+  '..DDDLLRRRRRLLDDD..',
+  '...DDLLLLLLLLLDD...',
+  '....D.LL.L.LL.D....',
+  '......R..R..R......',
+  '.........R.........',
+];
+const PHANTOM_PAL = { B:'#7c7cfc', W:'#d8d8fc', D:'#2c2c64', P:'#d800cc' };
+const DREAD_PAL   = { L:'#9c9cb4', D:'#4c4c6c', R:'#a80020', O:'#f83800', Y:'#fcfcfc' };
+const HEART_ROWS = [
+  '.RR.RR.',
+  'RRRRRRR',
+  'RRRRRRR',
+  '.RRRRR.',
+  '..RRR..',
+  '...R...',
+];
+const BOMB_ROWS = [
+  '.....YO',
+  '....O..',
+  '..WLL..',
+  '.WLLLL.',
+  'WLLLLLD',
+  'LLRRRLD',
+  'LLLLLLD',
+  '.LLLLD.',
+  '..DDD..',
+];
+const NOTE_ROWS = [
+  '..WWWWW',
+  '..W...W',
+  '..W...W',
+  '..W...W',
+  'WWW.WWW',
+  'WWW.WWW',
+];
+const SPEAKER_ROWS = [
+  '...W...',
+  '..WW.W.',
+  'WWWW..W',
+  'WWWW..W',
+  'WWWW..W',
+  '..WW.W.',
+  '...W...',
+];
+
+const SPR = {
+  ships:    SHIP_ROWS.map(r => makeSprite(r, PAL, 3)),
+  shipsDim: SHIP_ROWS.map(r => solidSprite(r, '#2c2c48', 3)),   // silhouettes for unowned ships
+  lock:     makeSprite(LOCK_ROWS, { W: '#7c7c9c' }, 2),
+  scout:    makeSprite(SCOUT_ROWS, PAL, 3),
+  scoutW:   solidSprite(SCOUT_ROWS, '#fcfcfc', 3),
+  gun:      makeSprite(GUN_ROWS, PAL, 3),
+  gunW:     solidSprite(GUN_ROWS, '#fcfcfc', 3),
+  gunWarn:  makeSprite(GUN_ROWS, { ...PAL, P:'#f83800', p:'#fca044', Y:'#fcfcfc' }, 3),
+  inter:    makeSprite(INTER_ROWS, PAL, 3),
+  interW:   solidSprite(INTER_ROWS, '#fcfcfc', 3),
+  interWarn:makeSprite(INTER_ROWS, { ...PAL, R:'#fcfcfc', O:'#f8d878' }, 3),
+  phantom:  makeSprite(PHANTOM_ROWS, PHANTOM_PAL, 3),
+  phantomW: solidSprite(PHANTOM_ROWS, '#fcfcfc', 3),
+  dread:    makeSprite(DREAD_ROWS, DREAD_PAL, 3),
+  dreadW:   solidSprite(DREAD_ROWS, '#fcfcfc', 3),
+  dreadWarn:makeSprite(DREAD_ROWS, { ...DREAD_PAL, R:'#fca044', O:'#fcfcfc' }, 3),
+  heart:    makeSprite(HEART_ROWS, PAL, 3),
+  heartOff: makeSprite(HEART_ROWS, { R:'#3c3c50' }, 3),
+  bomb:     makeSprite(BOMB_ROWS, { ...PAL, L:'#9c9cb4', D:'#5c5c7c', R:'#f83800' }, 3),
+  bombHud:  makeSprite(BOMB_ROWS, { ...PAL, L:'#9c9cb4', D:'#5c5c7c', R:'#f83800' }, 2),
+  bombOff:  solidSprite(BOMB_ROWS, '#3c3c50', 2),
+  note:     makeSprite(NOTE_ROWS, PAL, 2),
+  speaker:  makeSprite(SPEAKER_ROWS, PAL, 2),
+};
+
+// ============================================================
+//  AUDIO (Web Audio API, all synthesized)
+// ============================================================
+let AC = null, master, musicGain, sfxGain, noiseBuf;
+let musicOn = true, sfxOn = true;
+const MUSIC_VOL = 0.35, SFX_VOL = 0.6;
+
+function initAudio() {
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  const Ctor = window.AudioContext || window.webkitAudioContext;
+  if (!Ctor) return;
+  AC = new Ctor();
+  master = AC.createGain(); master.gain.value = 0.5; master.connect(AC.destination);
+  musicGain = AC.createGain(); musicGain.gain.value = musicOn ? MUSIC_VOL : 0; musicGain.connect(master);
+  sfxGain = AC.createGain(); sfxGain.gain.value = sfxOn ? SFX_VOL : 0; sfxGain.connect(master);
+  noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  setInterval(scheduler, 25);
+}
+
+function osc(type, f0, f1, t, dur, vol, dest) {
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t);
+  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(dest);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(t, dur, vol, f0, f1, dest) {
+  const s = AC.createBufferSource(); s.buffer = noiseBuf;
+  const f = AC.createBiquadFilter(); f.type = 'lowpass';
+  f.frequency.setValueAtTime(f0, t);
+  f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = AC.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f); f.connect(g); g.connect(dest);
+  s.start(t); s.stop(t + dur + 0.02);
+}
+
+const SFX = {
+  shoot(t)     { osc('square', 990, 220, t, 0.09, 0.15, sfxGain); },
+  enemyShot(t) { osc('square', 360, 120, t, 0.12, 0.06, sfxGain); },
+  enemyHit(t)  { osc('square', 700, 350, t, 0.07, 0.12, sfxGain); },
+  rocket(t)    { osc('sawtooth', 160, 900, t, 0.4, 0.12, sfxGain); noise(t, 0.4, 0.15, 3000, 400, sfxGain); },
+  warn(t)      { osc('square', 1200, 1200, t, 0.06, 0.07, sfxGain); osc('square', 1200, 1200, t + 0.12, 0.06, 0.07, sfxGain); },
+  hit(t)       { osc('square', 300, 50, t, 0.35, 0.3, sfxGain); noise(t, 0.25, 0.3, 4000, 600, sfxGain); },
+  explode(t)   { noise(t, 0.5, 0.4, 5000, 100, sfxGain); osc('triangle', 140, 30, t, 0.45, 0.35, sfxGain); },
+  bigExplode(t){ noise(t, 1.2, 0.5, 6000, 60, sfxGain); osc('triangle', 120, 20, t, 1.0, 0.45, sfxGain); },
+  bomb(t)      { noise(t, 1.4, 0.6, 9000, 50, sfxGain); osc('sawtooth', 110, 22, t, 1.2, 0.4, sfxGain); osc('square', 1800, 150, t, 0.35, 0.1, sfxGain); },
+  rumble(t)    { noise(t, 0.7, 0.35, 380, 60, sfxGain); osc('triangle', 52, 36, t, 0.7, 0.4, sfxGain); },
+  powerUp(t)   { [523, 784, 659, 1047, 1319].forEach((f, i) => osc('square', f, f, t + i * 0.05, 0.08, 0.13, sfxGain)); },
+  pickup(t)    { const f = 1400 + Math.random() * 600; osc('square', f, f * 1.5, t, 0.04, 0.04, sfxGain); },
+  select(t)    { osc('square', 660, 660, t, 0.04, 0.08, sfxGain); },
+  deny(t)      { osc('square', 180, 140, t, 0.15, 0.12, sfxGain); },
+  lance(t)     { osc('sawtooth', 1400, 300, t, 0.14, 0.1, sfxGain); },
+  zap(t)       { noise(t, 0.1, 0.12, 8000, 2000, sfxGain); osc('square', 1800, 600, t, 0.08, 0.06, sfxGain); },
+  missile(t)   { noise(t, 0.12, 0.08, 3000, 800, sfxGain); osc('square', 500, 900, t, 0.08, 0.05, sfxGain); },
+  laserCharge(t){ osc('sawtooth', 120, 900, t, 0.9, 0.08, sfxGain); },
+  laserFire(t) { osc('sawtooth', 70, 60, t, 0.8, 0.2, sfxGain); noise(t, 0.8, 0.2, 2500, 1200, sfxGain); },
+  teleport(t)  { osc('sine', 1800, 300, t, 0.18, 0.12, sfxGain); },
+  dive(t)      { osc('square', 400, 1400, t, 0.25, 0.08, sfxGain); },
+  alarm(t)     { for (let i = 0; i < 3; i++) osc('square', 880, 440, t + i * 0.3, 0.25, 0.12, sfxGain); },
+  waveStart(t) { [523, 659, 784, 1047].forEach((f, i) => osc('square', f, f, t + i * 0.09, 0.14, 0.12, sfxGain)); },
+  gameOver(t)  {
+    [392, 330, 262, 196].forEach((f, i) => {
+      osc('square', f, f * 0.97, t + i * 0.28, 0.3, 0.14, sfxGain);
+      osc('triangle', f / 2, f / 2, t + i * 0.28, 0.3, 0.3, sfxGain);
+    });
+  },
+};
+function play(name) {
+  if (!AC) return;
+  SFX[name](AC.currentTime + 0.005);
+}
+
+// ---- Chiptune music loop (A minor: Am - F - C - G) ----
+let STEP = 60 / 140 / 4;
+function setTempo(bpm) { STEP = 60 / bpm / 4; }   // music speeds up with the waves
+const LEAD = [
+  69,0,72,0,76,0,72,0, 74,0,72,0,69,0,67,0,
+  65,0,69,0,72,0,69,0, 72,0,74,0,72,0,69,0,
+  67,0,72,0,76,0,79,0, 76,0,74,0,72,0,76,0,
+  74,0,0,0,71,0,74,0,  79,0,0,0,77,0,76,74,
+];
+const BASS = [45, 41, 48, 43];
+const mf = n => 440 * Math.pow(2, (n - 69) / 12);
+let musicPlaying = false, mStep = 0, nextT = 0;
+
+function startMusic() { if (!AC) return; musicPlaying = true; mStep = 0; nextT = AC.currentTime + 0.1; }
+function stopMusic() { musicPlaying = false; }
+function scheduler() {
+  if (!AC || !musicPlaying || paused) return;
+  if (nextT < AC.currentTime) nextT = AC.currentTime + 0.02;
+  while (nextT < AC.currentTime + 0.12) {
+    playStep(mStep, nextT);
+    mStep = (mStep + 1) % 64;
+    nextT += STEP;
+  }
+}
+function playStep(i, t) {
+  const bar = i >> 4, s = i & 15;
+  const L = LEAD[i];
+  if (L) osc('square', mf(L), mf(L), t, STEP * 1.8, 0.1, musicGain);
+  if (s % 2 === 0) {
+    const r = BASS[bar] + (s % 4 === 2 ? 12 : 0);
+    osc('triangle', mf(r), mf(r), t, STEP * 1.9, 0.4, musicGain);
+  }
+  if (s % 4 === 0) osc('sine', 150, 40, t, 0.12, 0.5, musicGain);
+  if (s % 4 === 2) noise(t, 0.04, 0.12, 9000, 6000, musicGain);
+}
+
+function setMusic(on) {
+  musicOn = on;
+  if (musicGain) musicGain.gain.setTargetAtTime(on ? MUSIC_VOL : 0, AC.currentTime, 0.01);
+}
+function setSfx(on) {
+  sfxOn = on;
+  if (sfxGain) sfxGain.gain.setTargetAtTime(on ? SFX_VOL : 0, AC.currentTime, 0.01);
+}
+
+// ============================================================
+//  GAME DATA
+// ============================================================
+// Formation offsets (relative to the group's lead point). V shapes point down.
+const FORMS = {
+  pair: [[-36, 0], [36, 0]],
+  v3:   [[0, 0], [-50, -36], [50, -36]],
+  v4:   [[-30, 0], [30, 0], [-80, -36], [80, -36]],
+  v5:   [[0, 0], [-50, -36], [50, -36], [-100, -72], [100, -72]],
+  solo: [[0, 0]],
+};
+// ---- The 20 enemy types ----
+// hp = base hit points (scaled up each wave), pts = score, dust = stardust dropped, ram = damage
+// when they hit you, debut = wave index (0-based) they first appear, heavy = big ship that
+// spawns on its own, cross = allowed in side squadrons. Hitbox = sprite size.
+const ETYPES = {
+  S: { name: 'SCOUT',       hp: 1,  pts: 100,  dust: 3,  ram: 1, debut: 0,  cross: 1, rows: SCOUT_ROWS },
+  G: { name: 'GUNSHIP',     hp: 2,  pts: 200,  dust: 6,  ram: 2, debut: 1,  cross: 1, rows: GUN_ROWS,
+       warn: { P:'#f83800', p:'#fca044', Y:'#fcfcfc' } },
+  I: { name: 'INTERCEPTOR', hp: 2,  pts: 150,  dust: 4,  ram: 1, debut: 2,  cross: 1, rows: INTER_ROWS,
+       warn: { R:'#fcfcfc', O:'#f8d878' } },
+  W: { name: 'WASP',        hp: 1,  pts: 50,   dust: 1,  ram: 1, debut: 2,  cross: 1, rows: [
+       'Y.....Y', 'YY.Y.YY', '.YYOYY.', '..YOY..', '...Y...'] },
+  B: { name: 'BOMBER',      hp: 3,  pts: 250,  dust: 6,  ram: 2, debut: 3,  cross: 1, rows: [
+       '..LLLLLLLLL..', '.LLDDDDDDDLL.', 'LLDDDDDDDDDLL', 'LDDDRRRRRDDDL', 'LDDDRYYYRDDDL',
+       '.LDDRRRRRDDL.', '..LLDDDDDLL..', '....LD.DL....', '....R...R....'],
+       pal: { L:'#9c7c4c', D:'#5c4c2c', R:'#f83800', Y:'#f8d878' } },
+  Z: { name: 'SKIMMER',     hp: 2,  pts: 200,  dust: 4,  ram: 1, debut: 5,  cross: 1, rows: [
+       'T.........T', 'TT.......TT', '.TTWWWWWTT.', '..TWBBBWT..', '...TWBWT...', '....TWT....', '.....T.....'],
+       pal: { T:'#00a8a8', W:'#b8f8fc', B:'#0058f8' } },
+  T: { name: 'SENTRY',      hp: 10, pts: 800,  dust: 18, ram: 3, debut: 5,  heavy: 1, rows: [
+       '...LLLLL...', '..LDDDDDL..', '.LDRRRRRDL.', 'LDRROOORRDL', 'LDROOYOORDL', 'LDROOYOORDL',
+       'LDRROOORRDL', '.LDRRRRRDL.', '..LDDDDDL..', '...LL.LL...', '....L.L....'],
+       pal: { L:'#9c9cb4', D:'#4c4c6c', R:'#a80020', O:'#f83800', Y:'#fcfcfc' } },
+  P: { name: 'PHANTOM',     hp: 3,  pts: 300,  dust: 8,  ram: 1, debut: 6,  rows: PHANTOM_ROWS, pal: PHANTOM_PAL },
+  H: { name: 'HORNET',      hp: 2,  pts: 250,  dust: 5,  ram: 1, debut: 7,  cross: 1, rows: [
+       'Y.........Y', 'YY..KKK..YY', '.YYKYYYKYY.', '..KYKKKYK..', '..KYYYYYK..', '...KYKYK...',
+       '....KRK....', '.....R.....'],
+       pal: { K:'#303030', Y:'#f8d878', R:'#f83800' } },
+  L: { name: 'LANCER',      hp: 3,  pts: 300,  dust: 6,  ram: 1, debut: 7,  rows: [
+       'p.......p', 'pP.....Pp', '.pP.W.Pp.', '..PWBWP..', '..PWBWP..', '..PPBPP..', '...PBP...',
+       '...PBP...', '....B....', '....W....'],
+       pal: { P:'#7c7cfc', p:'#2c2c64', W:'#fcfcfc', B:'#3cbcfc' }, warn: { B:'#f83800', W:'#fca044' } },
+  K: { name: 'KNIGHT',      hp: 4,  pts: 400,  dust: 8,  ram: 2, debut: 8,  cross: 1, rows: [
+       '.LLL...LLL.', 'LWWWL.LWWWL', 'LWBWLLLWBWL', 'LWWWWWWWWWL', '.LWWDDDWWL.', '.LWDBBBDWL.',
+       '..LWDBDWL..', '...LWDWL...', '....LWL....', '.....L.....'],
+       pal: { L:'#7c7c9c', W:'#d8d8fc', B:'#3cbcfc', D:'#2c2c64' } },
+  N: { name: 'SNIPER',      hp: 2,  pts: 350,  dust: 6,  ram: 1, debut: 10, rows: [
+       'R.......R', 'RR.....RR', '.RRWWWRR.', '..RWDWR..', '..RRDRR..', '...RDR...', '...RDR...',
+       '....D....', '....D....', '....W....'],
+       pal: { R:'#a80020', W:'#fca044', D:'#4c4c6c' }, warn: { W:'#fcfcfc', R:'#f83800' } },
+  X: { name: 'SPLITTER',    hp: 3,  pts: 300,  dust: 5,  ram: 1, debut: 10, cross: 1, rows: [
+       'O....OOO....O', 'OO..OYYYO..OO', '.OOOYYRYYOOO.', '..OOYRRRYOO..', '.OO.OYYYO.OO.',
+       'OO...OOO...OO', 'O.....O.....O', '......R......'],
+       pal: { O:'#fca044', Y:'#f8d878', R:'#f83800' } },
+  C: { name: 'CARRIER',     hp: 16, pts: 1200, dust: 22, ram: 3, debut: 11, heavy: 1, rows: [
+       '.LLLLLLLLLLLLLLL.', 'LLGGGGGGGGGGGGGLL', 'LGGgggggggggggGGL', 'LGgKKKgKKKgKKKgGL',
+       'LGgKYKgKYKgKYKgGL', 'LGgKKKgKKKgKKKgGL', 'LGGgggggggggggGGL', '.LGGGGGRRRGGGGGL.',
+       '..LLGGGRYRGGGLL..', '....LLL.R.LLL....', '.....L.....L.....'],
+       pal: { L:'#7c7c7c', G:'#58d854', g:'#00a800', K:'#203020', Y:'#f8d878', R:'#f83800' } },
+  O: { name: 'ORBITER',     hp: 10, pts: 900,  dust: 18, ram: 2, debut: 11, heavy: 1, rows: [
+       '....PPP....', '..PPWWWPP..', '.PWWpppWWP.', '.PWpYYYpWP.', 'PWpYYRYYpWP', 'PWpYRRRYpWP',
+       'PWpYYRYYpWP', '.PWpYYYpWP.', '.PWWpppWWP.', '..PPWWWPP..', '....PPP....'],
+       pal: { P:'#d800cc', p:'#940084', W:'#fcb8fc', Y:'#f8d878', R:'#f83800' } },
+  M: { name: 'MINELAYER',   hp: 3,  pts: 300,  dust: 6,  ram: 1, debut: 12, rows: [
+       '.DDDDDDDDDDD.', 'DDBBBBBBBBBDD', 'DBBWBBBBBWBBD', 'DBBBBRRRBBBBD', '.DBBBRYRBBBD.',
+       '..DDBBBBBDD..', '...D.DDD.D...', '.....R.R.....'],
+       pal: { D:'#2c2c64', B:'#5c5ca4', W:'#d8d8fc', R:'#d800cc', Y:'#fcb8fc' } },
+  E: { name: 'ECHO',        hp: 2,  pts: 300,  dust: 5,  ram: 1, debut: 12, cross: 1, rows: [
+       'W.........W', 'WW.WWWWW.WW', '.WWBBBBBWW.', '..WBWBWBW..', '..WBBBBBW..', '...WWBWW...',
+       '....W.W....', '....B.B....'],
+       pal: { W:'#d8f8fc', B:'#3cbcfc' } },
+  F: { name: 'PULSAR',      hp: 3,  pts: 350,  dust: 7,  ram: 1, debut: 13, rows: [
+       '.....W.....', '..B..W..B..', '...BWWWB...', '.BBWBBBWBB.', 'WWWBBYBBWWW', '.BBWBBBWBB.',
+       '...BWWWB...', '..B..W..B..', '.....W.....'],
+       pal: { B:'#0058f8', W:'#3cbcfc', Y:'#fcfcfc' }, warn: { Y:'#f83800', W:'#fca044' } },
+  R: { name: 'REAPER',      hp: 12, pts: 1100, dust: 20, ram: 3, debut: 13, heavy: 1, rows: [
+       'R.............R', 'RR...........RR', '.RRK.......KRR.', '..RKKK.K.KKKR..', '...KKKKKKKKK...',
+       '...KRKWWWKRK...', '....KKKRKKK....', '.....KK.KK.....', '......K.K......'],
+       pal: { K:'#303040', R:'#f83800', W:'#fcfcfc' }, warn: { K:'#a80020', W:'#f8d878' } },
+  D: { name: 'DREADNOUGHT', hp: 14, pts: 1000, dust: 25, ram: 3, debut: 15, heavy: 1, rows: DREAD_ROWS,
+       pal: DREAD_PAL, warn: { R:'#fca044', O:'#fcfcfc' } },
+};
+for (const k in ETYPES) {     // build each type's sprites (normal, white hit-flash, optional warning)
+  const T = ETYPES[k], pal = T.pal || PAL;
+  T.spr = { n: makeSprite(T.rows, pal, 3), w: solidSprite(T.rows, '#fcfcfc', 3) };
+  if (T.warn) T.spr.warn = makeSprite(T.rows, { ...pal, ...T.warn }, 3);
+  T.w = T.spr.n.width; T.h = T.spr.n.height;
+  T.kc = [...new Set(Object.values(pal))].slice(0, 3);   // explosion colours
+}
+const ETYPE_KEYS = Object.keys(ETYPES);
+const LIGHT = ETYPE_KEYS.filter(k => !ETYPES[k].heavy);
+const HEAVY = ETYPE_KEYS.filter(k => ETYPES[k].heavy);
+const SWARM = 'IWPZNE';      // free-roaming types: they show up in pairs/small packs, not big V's
+const MAX_WAVES = 20;
+const LEAVE_SPEED = 160;
+const INVULN_TIME = 1.0;
+const ROCKET_SPEED = 230;
+const WARN_TIME = 0.75;
+const GEM_LIFE = 10;         // seconds a dropped gem lingers before vanishing
+const GEM_GRAB = 26;         // fly this close to a gem to collect it
+const SPIN_TIME = 1.5;       // seconds a side-crosser takes to do its loop
+
+// Weighted pick of a light ship type for wave n: scouts thin out, newer types take over.
+function pickType(n, allow = null) {
+  const w = {};
+  let sum = 0;
+  for (const k of LIGHT) {
+    const d = ETYPES[k].debut;
+    if (n < d || (allow && !allow(k))) continue;
+    w[k] = k === 'S' ? Math.max(1, 6 - n * 0.4) : Math.min(3, 1 + (n - d) * 0.4);
+    sum += w[k];
+  }
+  let r = Math.random() * sum;
+  for (const k in w) { r -= w[k]; if (r < 0) return k; }
+  return 'S';
+}
+
+// A squadron that crosses from one side to the other; spin = loops partway across.
+function sideSpec(n, spin) {
+  const len = n < 3 ? 3 : 3 + ((Math.random() * 3) | 0);
+  let types = '';
+  for (let k = 0; k < len; k++) types += n === 0 ? 'S' : pickType(n, t => ETYPES[t].cross);
+  return { form: 'side', side: true, types, dir: Math.random() < 0.5 ? 1 : -1, y: rand(70, H * 0.5),
+           spin, spinX: rand(0.3, 0.7) * W, delay: 0 };
+}
+
+// 20 waves; each is generated from its index (0-based) and ramps up.
+// Every 5th wave (5, 10, 15, 20) is a boss fight.
+function makeWave(n) {
+  const bossIdx = (n + 1) % 5 === 0 ? (n + 1) / 5 - 1 : -1;
+  const groups = [];
+  const gap = () => rand(Math.max(1.0, 3 - n * 0.12), Math.max(2.2, 6 - n * 0.25));
+  const mk = (form, types, extra) => ({
+    form, types, x: rand(200, 760), hoverY: rand(140, 250), hover: rand(4, 5.5),
+    delay: groups.length ? gap() : 0, ...extra,
+  });
+  const debut = ETYPE_KEYS.filter(k => k !== 'S' && ETYPES[k].debut === n);
+  if (bossIdx >= 0) {
+    groups.push({ boss: bossIdx, delay: 0 });
+  } else {
+    const count = Math.min(10, 3 + Math.floor(n * 0.8));
+    const pool = n === 0 ? ['pair', 'pair', 'v3', 'v4'] : n < 3 ? ['pair', 'v3', 'v4', 'v5'] : ['v3', 'v4', 'v5', 'v5'];
+    // a brand-new ship type gets its own showcase group first
+    for (const k of debut) {
+      if (ETYPES[k].heavy) groups.push(mk('solo', k, { x: W / 2, hoverY: 130, hover: 12, sway: 140, swayF: 0.45 }));
+      else if (k === 'W') groups.push(mk('v5', 'WWWWW'));
+      else groups.push(mk(SWARM.includes(k) ? 'pair' : 'v3', k.repeat(SWARM.includes(k) ? 2 : 3)));
+    }
+    for (let i = 0; i < count; i++) {
+      let form = pool[(Math.random() * pool.length) | 0];
+      let types = '';
+      for (let k = 0; k < FORMS[form].length; k++) types += n === 0 ? 'S' : pickType(n);
+      if ([...types].some(t => SWARM.includes(t)) && FORMS[form].length > 3) {   // keep roaming packs small
+        form = 'v3'; types = types.slice(0, 3);
+      }
+      groups.push(mk(form, types));
+    }
+    // heavy ships: one from wave 6, more later
+    const heavies = HEAVY.filter(k => ETYPES[k].debut < n);
+    const hc = n >= 5 ? 1 + (n >= 11) + (n >= 16) : 0;
+    for (let i = 0; i < hc && heavies.length; i++) {
+      const k = heavies[(Math.random() * heavies.length) | 0];
+      groups.splice(2 + ((Math.random() * (groups.length - 1)) | 0), 0,
+        mk('solo', k, { x: W / 2 + rand(-150, 150), hoverY: rand(110, 160), hover: 11, sway: 120, swayF: 0.45 }));
+    }
+    // side squadrons: some fly straight across, others loop partway while firing
+    const sides = n === 0 ? 1 : Math.min(5, 1 + Math.floor(n / 2));
+    for (let i = 0; i < sides; i++) {
+      const spec = { ...sideSpec(n, n > 0 && Math.random() < Math.min(0.75, 0.35 + n * 0.05)), delay: gap() };
+      groups.splice(1 + ((Math.random() * groups.length) | 0), 0, spec);
+    }
+  }
+  return {
+    n, groups, debut,
+    boss: bossIdx >= 0 ? BOSSES[bossIdx] : null,
+    fire: [Math.max(0.8, 2.6 - n * 0.15), Math.max(1.6, 5.0 - n * 0.25)],
+    bspeed: Math.min(380, 190 + n * 14),
+    aim: Math.min(0.6, Math.max(0, (n - 2) * 0.06)),   // chance a regular shot is aimed at you
+    volley: n >= 5 ? 3 : 1,                              // gunship bullets per shot
+    rocket: [Math.max(2.5, 6 - n * 0.4), Math.max(4, 9 - n * 0.5)],
+    maxRockets: Math.min(6, n),
+    hpMul: 1 + n * 0.15,                                 // every ship gets tougher
+    enter: Math.min(300, 170 + n * 10),
+    sway: Math.min(110, 45 + n * 4),
+    swayF: Math.min(2.2, 1.1 + n * 0.06),
+    speedMul: 1 + Math.min(1, n * 0.05),
+  };
+}
+
+// ---- Bosses: a core (body) plus destructible parts, each with its own health bar.
+// Destroying a part silences its weapon; destroying the core destroys the whole ship.
+// Sprites use letters A (outline) .. G (brightest) and are coloured per boss.
+const PART_ROWS = {
+  cannon: ['.AAAAAAA.', 'AABBBBBAA', 'ABBCCCBBA', 'ABCCDCCBA', 'ABBCCCBBA', '.AABBBAA.', '...ADA...', '...ADA...'],
+  turret: ['..AAAAA..', '.ABBBBBA.', 'ABBCCCBBA', 'ABCCDCCBA', 'ABCDDDCBA', 'ABCCDCCBA', 'ABBCCCBBA', '.ABBBBBA.', '..AAAAA..'],
+  missile: ['AAAAAAAAA', 'ABDBDBDBA', 'ABDBDBDBA', 'ABBBBBBBA', 'ACCCCCCCA', '.ACCCCCA.', '..ADADA..', '...D.D...'],
+  laser: ['.AAAAA.', 'AABBBAA', 'ABBCBBA', 'ABCCCBA', 'ABCDCBA', 'ABCDCBA', '.ABDBA.', '..ADA..', '..ADA..', '...D...'],
+  hangar: ['AAAAAAAAAAA', 'ABBBBBBBBBA', 'ABCCCCCCCBA', 'ABCDDDDDCBA', 'ABCDDDDDCBA', 'ABCCCCCCCBA', '.ABBBBBBBA.', '..AA...AA..'],
+  wing: ['AAAAAAAAAAAAA', 'ABBBBBBBBBBBA', '.ABBCCCCCBBA.', '..ABCDDDCBA..', '...ABCDCBA...', '....ABCBA....',
+         '.....ADA.....', '.....A.A.....', '......D......'],
+};
+const CORE_ROWS = [
+  [ // WARLORD
+    '..AAAAAAAAAAAAAAAAA..', '.AABBBBBBBBBBBBBBBAA.', 'AABBCCCCCCCCCCCCCBBAA', 'ABBCCCDDDDDDDDDCCCBBA',
+    'ABCCDDDEEEEEEEDDDCCBA', 'ABCCDDEEFFFFFEEDDCCBA', 'ABCCDDEEFGGGFEEDDCCBA', 'ABCCDDEEFFFFFEEDDCCBA',
+    'ABCCDDDEEEEEEEDDDCCBA', '.ABCCCDDDDDDDDDCCCBA.', '..ABBCCCCCCCCCCCBBA..', '...AABBBB.B.BBBBAA...',
+    '.....AA..A.A..AA.....'],
+  [ // HIVE QUEEN
+    '.......AAAAAAA.......', '....AAABBBBBBBAAA....', '..AABBBCCCCCCCBBBAA..', '.ABBCCCDDDDDDDCCCBBA.',
+    'ABBCCDDEEEEEEEDDCCBBA', 'ABCCDDEEFFFFFEEDDCCBA', 'ABCDDEEFFGGGFFEEDDCBA', 'ABCCDDEEFFFFFEEDDCCBA',
+    'ABBCCDDEEEEEEEDDCCBBA', '.ABBCCCDDDDDDDCCCBBA.', '..AABBBCCCCCCCBBBAA..', '....AAAB.B.B.BAAA....',
+    '.......A.A.A.A.......'],
+  [ // OBLITERATOR
+    'A...................A', 'AA.....AAAAAAA.....AA', 'ABA..AABBBBBBBAA..ABA', 'ABBAABBCCCCCCCBBAABBA',
+    '.ABBBCCDDDDDDDCCBBBA.', '.ABCCDDEEEEEEEDDCCBA.', '..ABCDEEFFFFFEEDCBA..', '..ABCDEFFGGGFFEDCBA..',
+    '..ABCDEEFFFFFEEDCBA..', '...ABCDDEEEEEDDCBA...', '....ABCCDDDDDCCBA....', '.....AABBBBBBBAA.....',
+    '.......AAA.AAA.......'],
+  [ // ANNIHILATOR
+    '..........AAAAA..........', '.......AAABBBBBAAA.......', '....AAABBBCCCCCBBBAAA....',
+    '..AABBBCCCDDDDDCCCBBBAA..', '.ABBCCCDDDEEEEEDDDCCCBBA.', 'ABBCCDDDEEEFFFEEEDDDCCBBA',
+    'ABCCDDEEEFFGGGFFEEEDDCCBA', 'ABCCDDEEFFGGGGGFFEEDDCCBA', 'ABCCDDEEEFFGGGFFEEEDDCCBA',
+    'ABBCCDDDEEEFFFEEEDDDCCBBA', '.ABBCCCDDDEEEEEDDDCCCBBA.', '..AABBBCCCDDDDDCCCBBBAA..',
+    '....AAABBBCCCCCBBBAAA....', '.......AAA.B.B.AAA.......', '..........A...A..........'],
+];
+const BOSSES = [
+  { name: 'WARLORD', core: 0, hp: 80, sway: 140, pts: 5000, dust: 60,
+    pal: { A:'#202030', B:'#5c5c7c', C:'#9c9cb4', D:'#a80020', E:'#f83800', F:'#fca044', G:'#fcfcfc' },
+    parts: [{ k: 'cannon', ox: -184, oy: 8, hp: 24 }, { k: 'cannon', ox: 184, oy: 8, hp: 24 },
+            { k: 'turret', ox: 0, oy: 80, hp: 22 }] },
+  { name: 'HIVE QUEEN', core: 1, hp: 200, sway: 120, pts: 10000, dust: 100,
+    pal: { A:'#102010', B:'#00a800', C:'#58d854', D:'#2c6c3c', E:'#d800cc', F:'#fc74b4', G:'#fcfcfc' },
+    parts: [{ k: 'hangar', ox: -128, oy: -40, hp: 51 }, { k: 'hangar', ox: 128, oy: -40, hp: 51 },
+            { k: 'cannon', ox: -64, oy: 56, hp: 44 }, { k: 'cannon', ox: 64, oy: 56, hp: 44 }] },
+  { name: 'OBLITERATOR', core: 2, hp: 380, sway: 110, pts: 15000, dust: 150,
+    pal: { A:'#100828', B:'#2c2c64', C:'#5c5ca4', D:'#0058f8', E:'#3cbcfc', F:'#b8f8fc', G:'#fcfcfc' },
+    parts: [{ k: 'turret', ox: -116, oy: 0, hp: 80 }, { k: 'turret', ox: 116, oy: 0, hp: 80 },
+            { k: 'laser', ox: -76, oy: 92, hp: 84 }, { k: 'laser', ox: 76, oy: 92, hp: 84 },
+            { k: 'missile', ox: 0, oy: 120, hp: 90 }] },
+  { name: 'ANNIHILATOR', core: 3, hp: 650, sway: 80, pts: 25000, dust: 250,
+    pal: { A:'#200008', B:'#600010', C:'#a80020', D:'#3c3c50', E:'#f8d878', F:'#fca044', G:'#fcfcfc' },
+    parts: [{ k: 'wing', ox: -248, oy: 48, hp: 144 }, { k: 'wing', ox: 248, oy: 48, hp: 144 },
+            { k: 'missile', ox: -152, oy: 16, hp: 132 }, { k: 'missile', ox: 152, oy: 16, hp: 132 },
+            { k: 'turret', ox: -80, oy: 64, hp: 120 }, { k: 'turret', ox: 80, oy: 64, hp: 120 },
+            { k: 'laser', ox: 0, oy: 104, hp: 144 }] },
+];
+for (const b of BOSSES) {     // build the sprites for each boss in its own colours
+  const warn = { ...b.pal, D: '#fcfcfc', E: '#fcfcfc' };
+  const mk = rows => ({ n: makeSprite(rows, b.pal, 4), w: solidSprite(rows, '#fcfcfc', 4), warn: makeSprite(rows, warn, 4) });
+  b.spr = { core: mk(CORE_ROWS[b.core]) };
+  for (const k in PART_ROWS) b.spr[k] = mk(PART_ROWS[k]);
+  b.kc = [b.pal.C, b.pal.E, b.pal.F];
+}
+
+// ---- Boss hulls: the huge armoured body each boss's core and weapons are bolted onto.
+// Built from mirrored shapes on a grid of 4px cells (x uses |x|, so every hull is symmetric),
+// then shaded: outline, bevel light from the upper left, metal grain.
+// Materials: h hull, p heavy plate, a accent, g glow, l light, s seam, v vent/nozzle.
+function buildHullGrid(d) {
+  const w = d.hw * 2, h = d.top + d.bot;
+  const g = new Array(w * h).fill('.');
+  const each = (mat, pred) => {
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      const X = i - d.hw + 0.5, Y = j - d.top + 0.5;
+      if (pred(Math.abs(X), Y)) g[j * w + i] = mat;
+    }
+  };
+  const inPoly = (pts, x, y) => {
+    let c = false;
+    for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+      const [xa, ya] = pts[a], [xb, yb] = pts[b];
+      if ((ya > y) !== (yb > y) && x < (xb - xa) * (y - ya) / (yb - ya) + xa) c = !c;
+    }
+    return c;
+  };
+  const segD = (x, y, x0, y0, x1, y1) => {
+    const dx = x1 - x0, dy = y1 - y0, l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / l)) : 0;
+    return Math.hypot(x - x0 - t * dx, y - y0 - t * dy);
+  };
+  const H = {
+    poly: (m, pts) => each(m, (x, y) => inPoly(pts, x, y)),
+    ell: (m, cx, cy, rx, ry) => each(m, (x, y) => ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1),
+    ring: (m, cx, cy, r0, r1, ry = 1) => each(m, (x, y) => { const r = Math.hypot(x - cx, (y - cy) / ry); return r >= r0 && r <= r1; }),
+    box: (m, x0, y0, x1, y1) => each(m, (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1),
+    line: (m, x0, y0, x1, y1, t = 1) => each(m, (x, y) => segD(x, y, x0, y0, x1, y1) <= t / 2),
+    path: (m, pts, t = 1) => { for (let k = 1; k < pts.length; k++) H.line(m, ...pts[k - 1], ...pts[k], t); },
+    dots: (m, pts) => each(m, (x, y) => pts.some(([px, py]) => Math.abs(x - px) < 0.6 && Math.abs(y - py) < 0.6)),
+    on: (mats, fn) => {          // only keep what fn paints over cells holding one of `mats`
+      const before = g.slice();
+      fn();
+      for (let k = 0; k < g.length; k++) if (!mats.includes(before[k])) g[k] = before[k];
+    },
+  };
+  d.shape(H);
+  return { w, h, g };
+}
+// Returns a colour (or null) per cell.
+function shadeHull(G, C) {
+  const { w, h, g } = G, out = new Array(w * h).fill(null);
+  const at = (i, j) => (i < 0 || j < 0 || i >= w || j >= h) ? '.' : g[j * w + i];
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const m = at(i, j);
+    if (m === '.') continue;
+    let c;
+    if (at(i + 1, j) === '.' || at(i - 1, j) === '.' || at(i, j + 1) === '.' || at(i, j - 1) === '.') c = C.A;
+    else if (m === 's' || m === 'v' || m === 'l') c = C[m];
+    else if (m === 'g') c = (at(i, j - 1) !== 'g' || at(i - 1, j) !== 'g') ? C.g[0] : C.g[1];
+    else {
+      const t = C[m];
+      const hi = at(i, j - 1) !== m || at(i - 1, j) !== m;
+      const lo = at(i, j + 1) !== m || at(i + 1, j) !== m || at(i, j + 2) === '.';
+      const grain = ((i * 73856093) ^ (j * 19349663)) % 23 === 0;
+      c = hi ? t[2] : lo || grain ? t[0] : t[1];
+      // soft shading toward the far edges sells the volume
+      if (!hi && !lo && m === 'h' && Math.abs(i - w / 2 + 0.5) > w * 0.42 && (i + j) % 2) c = t[0];
+    }
+    out[j * w + i] = c;
+  }
+  return out;
+}
+
+const HULLS = [
+  { // WARLORD: an armoured battleship, prow pointing straight at you
+    hw: 64, top: 34, bot: 36,
+    engines: [[8.5, -34, 8], [30, -32, 6]],
+    lights: [[2, -24], [58, -2], [20, 30]],
+    shape(H) {
+      H.poly('h', [[0, -32], [10, -32], [20, -24], [24, -10], [24, 10], [18, 24], [8, 33], [0, 36]]);
+      H.poly('h', [[20, -18], [50, -12], [60, -6], [62, 4], [56, 12], [22, 14]]);
+      H.box('h', 24, -22, 36, -10);
+      H.box('p', 26, -32, 34, -20); H.box('v', 27, -32, 33, -29);     // outer engines
+      H.box('p', 4, -34, 13, -26); H.box('v', 5, -34, 12, -31);       // main engines
+      H.on(['h'], () => H.poly('p', [[40, -8], [56, -4], [58, 4], [54, 10], [40, 10]]));
+      H.ell('p', 46, 2, 8, 7); H.ring('s', 46, 2, 8, 9);                 // cannon barbettes
+      H.on(['h'], () => H.poly('p', [[14, -24], [20, -12], [20, 10], [14, 20]]));
+      H.on(['h', 'p'], () => H.box('a', 22, -3, 40, 0));
+      H.box('p', 0, -28, 5, -12);                                        // bridge tower
+      H.dots('l', [[2, -26], [2, -22], [2, -18], [2, -14]]);
+      H.on(['h'], () => { H.line('s', 0, -14, 14, -14); H.line('s', 0, 14, 14, 14); H.line('s', 37, -11, 37, 13); });
+      H.on(['h', 'p'], () => H.dots('l', [24, 28, 32, 36].map(x => [x, 9])));
+      H.on(['h'], () => { H.path('a', [[0, 30], [9, 24]], 1.5); H.path('a', [[0, 25], [9, 19]], 1.5); });
+      H.ell('p', 0, 20, 7, 6); H.ring('s', 0, 20, 7, 8);                 // prow turret ring
+      H.dots('g', [[18, -6], [18, 0], [18, 6]]);
+    },
+  },
+  { // HIVE QUEEN: a vast insect mother, legs spread, egg sacs glowing on her back
+    hw: 64, top: 40, bot: 34,
+    engines: [],
+    lights: [[5, 22], [24, -32]],
+    shape(H) {
+      // legs first so the body sits on top: thick jointed limbs with glowing claws
+      for (const pts of [[[18, -12], [44, -28], [60, -18], [63, -6]], [[22, 0], [50, -2], [62, 14]],
+                         [[18, 10], [40, 20], [46, 33]]]) {
+        H.path('h', pts, 5);
+        H.on(['h'], () => H.path('p', pts, 2));
+        for (const [x, y] of pts.slice(1, -1)) H.ell('p', x, y, 3.4, 3.4);
+        H.dots('g', [pts[pts.length - 1]]);
+      }
+      H.ell('h', 32, -10, 9, 8); H.on(['h'], () => H.ring('s', 32, -10, 6, 7));   // brood sacs (hangars)
+      H.ell('h', 0, -24, 19, 16);                         // abdomen
+      H.ell('h', 0, 0, 28, 19);                           // thorax
+      H.ell('h', 0, 19, 14, 10);                          // head
+      for (const r of [6, 11, 15])                          // abdomen segments
+        H.on(['h'], () => H.ring('s', 0, -12, r * 1.25, r * 1.25 + 0.9, 1.3));
+      H.on(['h'], () => H.ell('p', 0, -32, 7, 5));
+      H.ell('g', 12, -26, 4, 3); H.ell('g', 6, -18, 3.2, 2.6); H.ell('g', 0, -28, 2.6, 2.2);   // egg sacs
+      H.on(['h'], () => {                                 // carapace plates on the thorax
+        H.ell('p', 14, -4, 9, 11);
+        H.ring('s', 14, -4, 9, 10, 1.2);
+      });
+      H.on(['h', 'p', 's'], () => { H.path('g', [[0, -6], [8, -2], [18, 6]], 1); H.path('g', [[0, 6], [10, 10]], 1); });
+      H.poly('p', [[6, 26], [12, 28], [10, 37], [4, 31]]);  // mandibles
+      H.poly('a', [[8, 30], [11, 30], [10, 36]]);
+      H.ell('g', 6, 19, 2.6, 2); H.dots('l', [[6, 18]]);    // eyes
+      H.on(['h'], () => H.line('s', 0, 13, 0, 28, 0.8));
+    },
+  },
+  { // OBLITERATOR: a crystal fortress, a ring of armour around a reactor, spines of crystal
+    hw: 72, top: 46, bot: 36,
+    engines: [[7.5, -42, 7]],
+    lights: [[0, -44], [70, 0], [24, -36]],
+    shape(H) {
+      H.poly('l', [[0, -46], [4, -36], [0, -30]]);          // crown crystal
+      H.poly('p', [[3, -40], [8, -34], [6, -26]]);
+      H.poly('a', [[28, -7], [70, 0], [28, 7]]);            // crystal spines
+      H.on(['a'], () => H.poly('l', [[34, -1], [62, 0], [34, 1]]));
+      H.poly('a', [[14, -26], [32, -42], [26, -18]]);
+      H.on(['a'], () => H.line('g', 18, -27, 29, -38, 1));
+      H.poly('a', [[14, 26], [28, 38], [24, 20]]);
+      H.ring('h', 0, 0, 22, 33);                            // the ring
+      H.ring('s', 0, 0, 26, 27); H.ring('g', 0, 0, 29, 30);
+      for (const a of [0.4, 1.2, 2.0, 2.8])                 // spokes
+        H.line('p', 0, 0, Math.cos(a) * 24, -Math.sin(a) * 24, 4);
+      H.line('p', 0, 0, 24, 0, 4); H.line('p', 0, 0, 0, 24, 4);
+      H.ell('h', 0, 0, 16, 16);                             // reactor housing
+      H.ring('g', 0, 0, 12, 13);
+      H.on(['h', 'p'], () => H.ring('v', 0, 0, 22, 22.9));
+      H.box('p', 3, -42, 12, -34); H.box('v', 4, -42, 11, -40);
+      H.dots('l', [[31, -10], [31, 10], [33, 0]]);
+    },
+  },
+  { // ANNIHILATOR: a colossal mothership, wings blotting out half the sky
+    hw: 104, top: 34, bot: 40,
+    engines: [[8, -34, 7], [31, -22, 6], [51, -12, 6], [71, -3, 5]],
+    lights: [[100, 14], [3, -30], [40, 10]],
+    shape(H) {
+      H.poly('h', [[16, -22], [52, -10], [92, 6], [102, 16], [98, 22], [60, 16], [20, 22]]);   // wings
+      H.poly('h', [[0, -32], [14, -32], [22, -18], [24, 12], [16, 30], [6, 38], [0, 40]]);   // fuselage
+      for (const [x, y, ww] of [[31, -22, 6], [51, -12, 6], [71, -3, 5]]) {                  // engine pods
+        H.box('p', x - ww / 2 - 1, y, x + ww / 2 + 1, y + 12); H.box('v', x - ww / 2, y, x + ww / 2, y + 2);
+      }
+      H.box('p', 3, -34, 13, -26); H.box('v', 4, -34, 12, -32);
+      H.on(['h'], () => {
+        H.poly('p', [[24, 8], [90, 14], [96, 18], [60, 14], [24, 16]]);   // leading-edge armour
+        H.line('s', 24, -2, 92, 10); H.line('s', 44, -10, 44, 15); H.line('s', 70, 0, 70, 16);
+      });
+      H.on(['h', 's'], () => H.line('g', 26, 4, 88, 13, 1.2));          // power conduit
+      H.box('a', 0, -28, 3, 30);                                         // spine
+      H.on(['h'], () => H.poly('p', [[6, -20], [18, -16], [20, 10], [10, 20], [6, 20]]));
+      H.ell('p', 0, 26, 7, 6); H.ring('s', 0, 26, 7, 8);
+      H.ell('a', 38, 4, 6, 5); H.ell('a', 62, 12, 7, 5);
+      H.on(['h', 'p'], () => H.dots('l', [30, 34, 50, 54, 76, 80].map(x => [x, 18])));
+      H.dots('l', [[2, -24], [2, -16]]);
+    },
+  },
+];
+
+const HULL_COLS = [   // per boss: outline, then [shadow, base, highlight] per material
+  {"A":"#14141f", "h":["#3c3c58", "#5c5c7c", "#8c8ca8"], "p":["#26263a", "#3a3a54", "#5c5c7c"], "a":["#600010", "#a80020", "#f83800"], "g":["#f83800", "#fca044"], "l":"#f8d878", "s":"#26263a", "v":"#0c0c14"},
+  {"A":"#081008", "h":["#16361e", "#2c6c3c", "#3c8c4c"], "p":["#0c240e", "#1c4c24", "#2c6c3c"], "a":["#5c1458", "#940084", "#d800cc"], "g":["#d800cc", "#fc74b4"], "l":"#fcfcfc", "s":"#0c240e", "v":"#040804"},
+  {"A":"#08041c", "h":["#24245c", "#34347c", "#5050a4"], "p":["#141438", "#202050", "#2c2c70"], "a":["#0040b0", "#1c78f8", "#7cd4fc"], "g":["#3cbcfc", "#b8f8fc"], "l":"#b8f8fc", "s":"#10102c", "v":"#04020c"},
+  {"A":"#100004", "h":["#2a2a38", "#3c3c50", "#5c5c74"], "p":["#1c1c28", "#2a2a38", "#3c3c50"], "a":["#600010", "#a80020", "#f83800"], "g":["#fca044", "#f8d878"], "l":"#f8d878", "s":"#1c1c28", "v":"#080004"},
+];
+for (const b of BOSSES) {     // render each hull once at 4px per cell, plus a white copy for hit flashes
+  const d = HULLS[b.core], G = buildHullGrid(d), cols = shadeHull(G, HULL_COLS[b.core]);
+  const c = document.createElement('canvas');
+  c.width = G.w * 4; c.height = G.h * 4;
+  const g = c.getContext('2d');
+  const cells = [];
+  for (let j = 0; j < G.h; j++) for (let i = 0; i < G.w; i++) {
+    const col = cols[j * G.w + i];
+    if (!col) continue;
+    g.fillStyle = col; g.fillRect(i * 4, j * 4, 4, 4);
+    cells.push([(i - d.hw + 0.5) * 4, (j - d.top + 0.5) * 4]);
+  }
+  const wc = document.createElement('canvas');
+  wc.width = c.width; wc.height = c.height;
+  const wg = wc.getContext('2d');
+  wg.drawImage(c, 0, 0); wg.globalCompositeOperation = 'source-in'; wg.fillStyle = '#fcfcfc'; wg.fillRect(0, 0, c.width, c.height);
+  b.hull = { ...d, G, c, white: wc, cells };
+}
+// is game point (x, y) on boss b's hull?
+function onHull(b, x, y) {
+  const H = b.def.hull, i = Math.floor((x - b.x) / 4 + H.hw), j = Math.floor((y - b.y - b.bob) / 4 + H.top);
+  return i >= 0 && j >= 0 && i < H.G.w && j < H.G.h && H.G.g[j * H.G.w + i] !== '.';
+}
+
+// ---- Ship models: buy any of them, switch freely between the ones you own. ----
+// hull = hearts, speed = px/s, magnet = gem pull radius (px), pull = gem pull strength.
+const SHIPS = [
+  { name: 'SPARROW',   hull: 3, speed: 210, magnet: 60,  pull: 300, cost: 0 },
+  { name: 'VANGUARD',  hull: 4, speed: 222, magnet: 75,  pull: 360, cost: 300 },
+  { name: 'STRIKER',   hull: 4, speed: 238, magnet: 90,  pull: 420, cost: 650 },
+  { name: 'PHOENIX',   hull: 5, speed: 250, magnet: 105, pull: 480, cost: 1100 },
+  { name: 'KESTREL',   hull: 5, speed: 265, magnet: 120, pull: 540, cost: 1700 },
+  { name: 'TEMPEST',   hull: 6, speed: 275, magnet: 135, pull: 600, cost: 2500 },
+  { name: 'WARDEN',    hull: 7, speed: 282, magnet: 150, pull: 660, cost: 3500 },
+  { name: 'NOVA',      hull: 7, speed: 298, magnet: 170, pull: 740, cost: 4800 },
+  { name: 'LEVIATHAN', hull: 8, speed: 305, magnet: 190, pull: 820, cost: 6500 },
+  { name: 'SOVEREIGN', hull: 9, speed: 320, magnet: 220, pull: 920, cost: 9000 },
+];
+const SHIP_MAX = { hull: 9, speed: 320, magnet: 220 };
+
+// ---- Weapons: bought once, shared by every ship. Each has a fire-rate and a
+// power upgrade (10 levels each). dmg = damage per projectile, cd = seconds between shots.
+const WEAPONS = [
+  { id: 'pulse',  name: 'PULSE CANNON',    col: '#f8d878', dmg: 1,   cd: 0.45, cost: 0,
+    desc: ['A RELIABLE SINGLE BOLT.'] },
+  { id: 'ricochet', name: 'RICOCHET',      col: '#fc74b4', dmg: 0.8, cd: 0.5,  cost: 100, tier: 0.5,
+    desc: ['TWO ANGLED BOLTS THAT BOUNCE', 'OFF THE SIDES OF THE SCREEN.'] },
+  { id: 'vulcan', name: 'VULCAN',          col: '#fca044', dmg: 0.4, cd: 0.11, cost: 200,
+    desc: ['RAPID-FIRE ROUNDS WITH', 'A LITTLE SCATTER.'] },
+  { id: 'twin',   name: 'TWIN CANNON',     col: '#58d854', dmg: 1,   cd: 0.5,  cost: 350,
+    desc: ['TWO PARALLEL BOLTS.'] },
+  { id: 'spread', name: 'SPREAD SHOT',     col: '#3cbcfc', dmg: 0.8, cd: 0.6,  cost: 500,
+    desc: ['FIVE BOLTS IN A WIDE FAN.'] },
+  { id: 'lance',  name: 'PLASMA LANCE',    col: '#d800cc', dmg: 2,   cd: 0.6,  cost: 750,
+    desc: ['HEAVY BOLT THAT PIERCES', 'UP TO 3 SHIPS.'] },
+  { id: 'seeker', name: 'SEEKER MISSILES', col: '#f83800', dmg: 1.6, cd: 0.65, cost: 1000,
+    desc: ['TWO MISSILES THAT HOME IN', 'ON THE NEAREST ENEMY.'] },
+  { id: 'wave',   name: 'WAVE BEAM',       col: '#7cf8fc', dmg: 1.2, cd: 0.4,  cost: 1300,
+    desc: ['TWO BOLTS THAT WEAVE IN', 'A WIDE SINE PATTERN.'] },
+  { id: 'flak',   name: 'FLAK CANNON',     col: '#bcbcbc', dmg: 1.5, cd: 0.9,  cost: 1700,
+    desc: ['SHELL BURSTS INTO 8 PIECES', 'OF SHRAPNEL.'] },
+  { id: 'arc',    name: 'ARC COIL',        col: '#b8f8fc', dmg: 1,   cd: 0.55, cost: 2200,
+    desc: ['LIGHTNING ZAPS THE NEAREST', 'SHIP AND CHAINS TO 3 MORE.', 'SHORT RANGE.'] },
+  { id: 'rail',   name: 'RAILGUN',         col: '#fcfcfc', dmg: 5,   cd: 1.3,  cost: 2800,
+    desc: ['HYPERSONIC SLUG THAT PIERCES', 'EVERYTHING IN ITS PATH.'] },
+];
+let tierN = 0;   // price tier drives upgrade costs; weapons without an explicit tier count up from 0
+const WMAP = Object.fromEntries(WEAPONS.map(w => [w.id, { ...w, tier: w.tier ?? tierN++ }]));
+const UP_MAX = 10;
+const SLOT_COST = [300, 900];                  // 1st and 2nd side slot
+const SLOT_NAMES = ['LEFT', 'MIDDLE', 'RIGHT'];
+const wDmg = (id, lv = save.weapons[id].pow) => WMAP[id].dmg * (1 + 0.15 * lv);   // lv 10 = 2.5x damage
+const wCd  = (id, lv = save.weapons[id].rate) => WMAP[id].cd / (1 + 0.1 * lv);    // lv 10 = 2x fire rate
+const upCost = (id, lv) => Math.round((20 + 18 * lv) * (1 + WMAP[id].tier * 0.2) / 5) * 5;
+const curShip = () => SHIPS[save.ship];
+const shipSpr = (i = save.ship) => SPR.ships[i];
+const moveSpeed = () => curShip().speed;
+
+// ---- Progress: stardust bank, ships, weapons, slots, run history ----
+// Kept in memory only, so a page refresh always starts completely fresh.
+const freshSave = () => ({
+  dust: 0, ship: 0, owned: SHIPS.map((s, i) => i === 0),
+  weapons: Object.fromEntries(WEAPONS.map(w => [w.id, { own: w.cost === 0, rate: 0, pow: 0 }])),
+  slots: [null, 'pulse', null], slotOpen: [false, true, false],
+  runs: [], runCount: 0, autoFire: true,
+});
+let save = freshSave();
+// Clear anything older versions of the game stored in this browser.
+try { localStorage.removeItem('starSentinelSave'); localStorage.removeItem('starSentinelBest'); } catch (e) {}
+
+// ============================================================
+//  GAME STATE
+// ============================================================
+let state = 'title';        // title | intro | play | cleared | gameover | shop
+let paused = false;
+let waveIdx = 0, wave = null, stateT = 0, acceptT = 0, time = 0, shake = 0;
+let score = 0, best = 0, newBest = false;
+let spawnIdx = 0, spawnT = 0;
+let player = null;
+let bosses = [];
+let victory = false;        // the run ended by clearing wave 20
+let enemies = [], groups = [], pBullets = [], eBullets = [], rockets = [], particles = [], popups = [];
+let dust = [], runDust = 0, dustPulse = 0, pickupT = 0;
+let pickups = [], bombFx = null;
+let flashT = 0, flashMax = 1, quake = 0;   // full-screen white flash; low rumble (px of jitter)
+let shopTab = 0;            // 0 ships | 1 weapons | 2 history
+let shipSel = 0, wRow = 0, wCol = 1, activeSlot = 1;   // cursors in the ships / weapons tabs
+let shopMsg = null, shopMsgT = 0, flashKey = '', shopFlashT = 0;
+let hits = [];              // clickable hangar regions, rebuilt every frame
+let arcs = [];              // arc-coil lightning bolts being drawn
+let histSel = -1, histStart = 0;
+let resetAsk = false;       // 'reset all progress?' prompt is open (hangar or pause menu)
+let bgMul = 1;              // starfield speed multiplier, climbs with the waves
+const keys = {};
+let spaceQueued = false;
+
+const stars = [];
+for (let i = 0; i < 220; i++) {
+  const layer = i % 3;
+  stars.push({
+    x: Math.random() * W, y: Math.random() * H,
+    sp: [18, 45, 95][layer], s: [1, 2, 2][layer],
+    col: ['#3c3c64', '#7c7cb4', '#fcfcfc'][layer],
+  });
+}
+
+function resetGame() {
+  player = { x: W / 2, y: H - 60, lives: curShip().hull, maxLives: curShip().hull, inv: 0, cds: [0, 0, 0], dead: false, deadT: 0,
+             bombs: BOMB_START };
+  waveIdx = 0;
+  score = 0; newBest = false;
+  runDust = 0; dust = []; pickups = []; bombFx = null;
+  paused = false;
+  enemies = []; groups = []; bosses = []; pBullets = []; eBullets = []; rockets = []; particles = []; popups = []; arcs = [];
+  startMusic();
+  startWaveIntro();
+}
+function startWaveIntro() {
+  wave = makeWave(waveIdx);
+  state = 'intro';
+  stateT = wave.boss || wave.debut.length ? 2.8 : 2;
+  setTempo(140 + Math.min(waveIdx, 20) * 3);
+  play('waveStart');
+  if (wave.boss || wave.debut.length) play('alarm');
+}
+function nextWave() {
+  if (waveIdx >= MAX_WAVES - 1) { endRun(true); return; }   // cleared wave 20: you win
+  waveIdx++;
+  startWaveIntro();
+}
+function beginWave() {
+  spawnIdx = 0;
+  spawnT = 0;
+  state = 'play';
+}
+// Every enemy, boss part included, is one of these objects in `enemies`.
+function newEnemy(ch, x, y, extra) {
+  const T = ETYPES[ch], cfg = wave;
+  const hp = Math.max(1, Math.round(T.hp * cfg.hpMul));
+  const e = {
+    type: ch, grp: null, ox: 0, oy: 0, x, y,
+    hp, maxHp: hp, flash: 0, warn: 0, alpha: 1, t: 0, free: false,
+    fireT: rand(cfg.fire[0], cfg.fire[1]) * 0.6 + 0.4,
+    rocketT: ch === 'G' ? rand(cfg.rocket[0], cfg.rocket[1]) * 0.6 : 0,
+    breakT: rand(0.4, 2.2), atkT: 2, laser: null, spin: 0, ang: Math.PI / 2,
+    w: T.w, h: T.h, alive: true, spr: T.spr, kc: T.kc, pts: T.pts, dust: T.dust, ram: T.ram,
+    heavy: !!T.heavy, shield: false, shT: rand(0.5, 2),
+    ...extra,
+  };
+  enemies.push(e);
+  return e;
+}
+// A free-roaming enemy that isn't part of a formation (wasps launched by carriers, splitter halves...)
+function spawnFree(ch, x, y, extra) { return newEnemy(ch, x, y, { free: true, ...extra }); }
+
+function spawnSide(spec) {
+  [...spec.types].forEach((ch, i) => {
+    const T = ETYPES[ch], size = Math.round((T.w + T.h) / 2 * 0.9);   // square hitbox: the ship rotates
+    newEnemy(ch, spec.dir > 0 ? -30 - i * 56 : W + 30 + i * 56, spec.y, {
+      cross: true, free: true, mode: 'fly',
+      ang: spec.dir > 0 ? 0 : Math.PI, dir: spec.dir, sp: 200 * wave.speedMul,
+      spin: spec.spin, spinX: spec.spinX, spun: false, spinA: 0, shotT: 0,
+      fireT: rand(wave.fire[0], wave.fire[1]) * 0.5 + 0.3, w: size, h: size,
+    });
+  });
+}
+function spawnGroup(spec) {
+  if (spec.side) return spawnSide(spec);
+  if (spec.boss !== undefined) return spawnBoss(spec.boss);
+  const cfg = wave;
+  const offs = FORMS[spec.form];
+  const solo = spec.form === 'solo';
+  const grp = {
+    x: spec.x, y: -40, hoverY: spec.hoverY, hover: spec.hover,
+    phase: 'enter', t: 0, vy: 0, ph: solo ? 0 : Math.random() * 6, members: [],
+    enter: solo ? 90 : cfg.enter, sway: spec.sway ?? cfg.sway, swayF: spec.swayF ?? cfg.swayF,
+  };
+  [...spec.types].forEach((ch, i) => {
+    const e = newEnemy(ch, grp.x + offs[i][0], grp.y + offs[i][1], { grp, ox: offs[i][0], oy: offs[i][1] });
+    grp.members.push(e);
+  });
+  groups.push(grp);
+}
+
+// ---- bosses ----
+function spawnBoss(idx) {
+  const def = BOSSES[idx];
+  // starts fully above the screen and grinds its way down
+  const b = { def, x: W / 2, y: -def.hull.bot * 4 - 10, t: 0, bob: 0, entering: true, parts: [], core: null,
+              scars: [], rumbleT: 0 };
+  const piece = (k, ox, oy, hp, spr) => {
+    const s = def.spr[spr];
+    return newEnemy('S', b.x + ox, b.y + oy, {
+      type: 'boss', boss: b, part: k, ox, oy, hp, maxHp: hp, spr: s, kc: def.kc,
+      w: Math.round(s.n.width * 0.9), h: Math.round(s.n.height * 0.9), heavy: true, ram: 3,
+      pts: k === 'core' ? def.pts : 500, dust: k === 'core' ? def.dust : 12,
+      fireT: rand(1, 2.5), atkT: rand(1.5, 3),
+    });
+  };
+  for (const p of def.parts) b.parts.push(piece(p.k, p.ox, p.oy, p.hp, p.k));
+  b.core = piece('core', 0, 0, def.hp, 'core');      // added last so parts in front soak up shots first
+  bosses.push(b);
+  play('alarm');
+}
+const BOSS_Y = 150;
+function updateBoss(b, dt) {
+  b.t += dt;
+  if (b.dying !== undefined) { updateBossDeath(b, dt); return; }
+  if (b.entering) {
+    // a huge mass decelerating: fast at first, then easing to a halt; the screen rumbles
+    b.y += (40 + (BOSS_Y - b.y) * 0.55) * dt;
+    quake = 2;
+    if ((b.rumbleT -= dt) <= 0) { b.rumbleT = 0.55; play('rumble'); }
+    if (b.y >= BOSS_Y) { b.y = BOSS_Y; b.entering = false; b.t = 0; shake = Math.max(shake, 0.35); play('rumble'); }
+  } else {
+    b.x = W / 2 + Math.sin(b.t * 0.25) * b.def.sway;
+  }
+  b.bob = b.entering ? 0 : Math.sin(b.t * 1.1) * 5;
+  for (const e of [...b.parts, b.core]) { e.x = b.x + e.ox; e.y = b.y + e.oy + b.bob; }
+  // wrecked weapon mounts smoke and spit embers; a badly hurt core sets the hull alight
+  for (const sc of b.scars)
+    if (Math.random() < dt * 9) smoke(b.x + sc.ox + rand(-10, 10), b.y + b.bob + sc.oy + rand(-6, 6), Math.random() < 0.35);
+  if (b.core.hp < b.core.maxHp * 0.5 && Math.random() < dt * (b.core.hp < b.core.maxHp * 0.25 ? 10 : 4)) {
+    const [cx, cy] = b.def.hull.cells[(Math.random() * b.def.hull.cells.length) | 0];
+    smoke(b.x + cx, b.y + b.bob + cy, true);
+  }
+}
+function smoke(x, y, fire) {
+  const l = rand(0.6, 1.1);
+  particles.push({ x, y, vx: rand(-12, 12), vy: rand(-55, -25), life: l, max: l, s: fire ? 3 : 4,
+    col: fire ? FIRE_COLS[(Math.random() * 4) | 0] : ['#3c3c50', '#5c5c7c', '#2c2c3c'][(Math.random() * 3) | 0] });
+}
+// After the core dies the hulk keeps exploding for a few seconds, sags, then goes up in one huge blast.
+const BOSS_DEATH_TIME = 2.8;
+function updateBossDeath(b, dt) {
+  b.dying -= dt;
+  b.y += 14 * dt;
+  quake = 3;
+  const H = b.def.hull;
+  if ((b.boomT -= dt) <= 0) {
+    b.boomT = rand(0.04, 0.1);
+    const [cx, cy] = H.cells[(Math.random() * H.cells.length) | 0];
+    burst(b.x + cx, b.y + b.bob + cy, 22, 160, FIRE_COLS.concat(b.def.kc), 3, 0.7);
+    if (Math.random() < 0.3) play('explode');
+  }
+  if (b.dying > 0) return;
+  for (let k = 0; k < 14; k++) {
+    const [cx, cy] = H.cells[(Math.random() * H.cells.length) | 0];
+    burst(b.x + cx, b.y + b.bob + cy, 40, 280, FIRE_COLS.concat(b.def.kc), 4, 1.5);
+  }
+  burst(b.x, b.y, 220, 420, FIRE_COLS.concat(['#fcfcfc']), 5, 1.8);
+  for (let k = 0; k < 30; k++) {     // big chunks of hull plating
+    const [cx, cy] = H.cells[(Math.random() * H.cells.length) | 0];
+    const a = Math.atan2(cy, cx) + rand(-0.4, 0.4), v = rand(120, 320), l = rand(1, 1.8);
+    particles.push({ x: b.x + cx, y: b.y + cy, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: l, max: l, s: 7,
+      col: HULL_COLS[b.def.core].h[(Math.random() * 3) | 0] });
+  }
+  spawnPickup(b.x - 24, b.y, 'heart');
+  spawnPickup(b.x + 24, b.y, 'bomb');
+  flashScreen(0.7);
+  shake = 1.3;
+  play('bigExplode'); play('bomb');
+  const i = bosses.indexOf(b);
+  if (i >= 0) bosses.splice(i, 1);
+}
+// Boss parts: each kind has its own attack. The core fires rings that get faster as parts fall.
+function updateBossPart(e, dt, cfg) {
+  const b = e.boss;
+  if (b.entering || player.dead) return;
+  if (tickLaser(e, dt)) return;
+  e.atkT -= dt;
+  const ox = e.x, oy = e.y + e.h / 2;
+  switch (e.part) {
+    case 'core': {
+      if (e.atkT > 0) return;
+      const alive = b.parts.filter(p => p.alive).length, frac = alive / b.parts.length;
+      const k = 12 + b.def.core * 3;
+      e.spin += 0.27;
+      for (let i = 0; i < k; i++) eShot(e.x, e.y, e.spin + i * Math.PI * 2 / k, cfg.bspeed * 0.55, 'big');
+      if (alive === 0) eFan(ox, oy, aimAt(ox, oy), 5, 0.16, cfg.bspeed * 0.9, 'big');   // enraged
+      e.atkT = rand(2.2, 3.0) * (0.45 + 0.55 * frac);
+      play('enemyShot');
+      return;
+    }
+    case 'cannon':
+      if (e.atkT > 0) return;
+      eFan(ox, oy, aimAt(ox, oy), 3, 0.2, cfg.bspeed);
+      e.atkT = rand(1.4, 2.0); play('enemyShot'); return;
+    case 'wing':
+      if (e.atkT > 0) return;
+      eFan(ox, oy, Math.PI / 2, 5, 0.26, cfg.bspeed * 0.8, 'big');
+      e.atkT = rand(1.8, 2.4); play('enemyShot'); return;
+    case 'turret':       // spiral bursts
+      if (e.atkT > 0) { e.burst = 0; return; }
+      e.fireT -= dt;
+      if (e.fireT <= 0) {
+        e.fireT = 0.09;
+        e.spin += 0.45 * (e.ox < 0 ? -1 : 1);
+        eShot(e.x, e.y, e.spin, cfg.bspeed * 0.6);
+        e.burst = (e.burst || 0) + 1;
+        if (e.burst > 24) e.atkT = rand(1.4, 2.0);
+      }
+      return;
+    case 'missile':
+      if (e.atkT > 0) return;
+      for (const s of [-1, 1]) eHoming(ox + s * 8, oy, Math.PI / 2 + s * 0.6);
+      e.atkT = rand(2.8, 3.6); play('rocket'); return;
+    case 'laser':
+      if (e.atkT > 0) return;
+      e.laser = { phase: 'charge', t: 1.0, half: 10, dur: 1.1 };
+      play('laserCharge'); return;
+    case 'hangar':
+      if (e.atkT > 0) return;
+      if (enemies.filter(x => x.type === 'W').length < 8)
+        for (const s of [-1, 1]) spawnFree('W', e.x + s * 12, e.y + 16, { vx: s * 60, vy: 120, nodrop: true });
+      e.atkT = rand(3.0, 4.0); play('dive'); return;
+  }
+}
+function bossDestroyed(b) {
+  b.dying = BOSS_DEATH_TIME; b.boomT = 0;     // set first: parts killed below don't drop pickups
+  for (const p of b.parts) if (p.alive) killEnemy(p);
+  for (let k = 0; k < 6; k++)
+    burst(b.x + rand(-120, 120), b.y + rand(-40, 60), 40, 240, FIRE_COLS.concat(b.def.kc), 4, 1.4);
+  eBullets = []; rockets = [];
+  shake = 1.0;
+  flashScreen(0.3);
+}
+
+// ---- enemy shots ----
+const aimAt = (x, y) => Math.atan2(player.y - y, player.x - x);
+function eShot(x, y, ang, sp, kind) {
+  eBullets.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, kind });
+}
+function eHoming(x, y, ang) {    // slow missile that steers toward you for a while
+  eBullets.push({ x, y, vx: Math.cos(ang) * 170, vy: Math.sin(ang) * 170, kind: 'homing', t: 0 });
+}
+function eFan(x, y, ang, count, step, sp, kind) {
+  for (let i = 0; i < count; i++) eShot(x, y, ang + (i - (count - 1) / 2) * step, sp, kind);
+}
+function removeEnemy(e) {
+  e.alive = false;
+  const i = enemies.indexOf(e);
+  if (i >= 0) enemies.splice(i, 1);
+}
+
+function burst(x, y, n, speed, cols, size = 3, life = 0.6) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = Math.random() * speed;
+    const l = life * rand(0.5, 1.2);
+    particles.push({
+      x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      life: l, max: l, s: size + ((Math.random() * 2) | 0),
+      col: cols[(Math.random() * cols.length) | 0],
+    });
+  }
+}
+const FIRE_COLS = ['#fcfcfc', '#f8d878', '#fca044', '#f83800', '#a80020'];
+const DUST_COLS = ['#3cbcfc', '#b8f8fc', '#fcfcfc'];
+const GEM_BIG_COLS = ['#d800cc', '#fc74b4', '#fcfcfc'];
+
+function killEnemy(e) {
+  if (!e.alive) return;
+  removeEnemy(e);
+  score += e.pts;
+  const big = e.heavy, core = e.part === 'core';
+  popups.push({ x: e.x, y: e.y - 6, t: big ? 1.6 : 0.9, text: '+' + e.pts, col: e.pts <= 100 ? '#fcfcfc' : '#f8d878' });
+  burst(e.x, e.y, core ? 160 : big ? 90 : e.pts <= 100 ? 22 : 34, core ? 320 : big ? 260 : e.pts <= 100 ? 130 : 170,
+        FIRE_COLS.concat(e.kc), big ? 4 : 3, core ? 1.6 : big ? 1.1 : 0.6);
+  spawnDust(e.x, e.y, e.dust);
+  play(big ? 'bigExplode' : 'explode');
+  shake = Math.max(shake, big ? 0.5 : 0.12);
+  if (e.type === 'X')            // splitter breaks into three wasps
+    for (let k = -1; k <= 1; k++) spawnFree('W', e.x + k * 10, e.y, { vx: k * 140, vy: -40 });
+  if (e.boss && !core) e.boss.scars.push({ ox: e.ox, oy: e.oy, seed: Math.random() * 1000 });
+  maybeDrop(e);
+  if (core) bossDestroyed(e.boss);
+}
+
+// ---- Pickups: hearts and bombs that sometimes fall out of a wreck ----
+const PICKUP_LIFE = 12, PICKUP_GRAB = 30, BOMB_START = 3, BOMB_MAX = 3;
+const DROP_CHANCE = { light: [0.04, 0.03], heavy: [0.14, 0.12], part: [0.2, 0.2] };   // [heart, bomb]
+function maybeDrop(e) {
+  if (e.nodrop || e.part === 'core' || (e.boss && e.boss.dying !== undefined)) return;
+  const [ph, pb] = DROP_CHANCE[e.boss ? 'part' : e.heavy ? 'heavy' : 'light'];
+  const r = Math.random();
+  if (r < ph) spawnPickup(e.x, e.y, 'heart');
+  else if (r < ph + pb) spawnPickup(e.x, e.y, 'bomb');
+}
+function spawnPickup(x, y, kind) {
+  pickups.push({ x: Math.min(W - 20, Math.max(20, x)), y, vx: rand(-50, 50), vy: -110, kind, t: 0, ph: Math.random() * 6 });
+}
+function updatePickups(dt) {
+  const alive = player && !player.dead;
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const p = pickups[i];
+    p.t += dt;
+    p.vx *= Math.pow(0.9, dt * 60);
+    p.vy += (60 - p.vy) * Math.min(1, dt * 2);       // pops up, then floats down
+    if (alive) {
+      const dx = player.x - p.x, dy = player.y - p.y, dist = Math.hypot(dx, dy) || 1;
+      if (dist < PICKUP_GRAB) { pickups.splice(i, 1); collectPickup(p); continue; }
+      const ship = curShip();
+      if (dist < ship.magnet) {
+        const pull = (0.25 + 0.75 * (1 - dist / ship.magnet)) * ship.pull * 0.7 * dt;
+        p.x += dx / dist * pull; p.y += dy / dist * pull;
+      }
+    }
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.x = Math.min(W - 12, Math.max(12, p.x));
+    if (p.t > PICKUP_LIFE || p.y > H + 20) pickups.splice(i, 1);
+  }
+}
+function collectPickup(p) {
+  const heart = p.kind === 'heart';
+  const full = heart ? player.lives >= player.maxLives : player.bombs >= BOMB_MAX;
+  if (full) { score += 250; popups.push({ x: p.x, y: p.y - 12, t: 1.0, text: '+250', col: '#f8d878' }); }
+  else if (heart) { player.lives++; popups.push({ x: p.x, y: p.y - 12, t: 1.2, text: '+1 HEART', col: '#fc74b4' }); }
+  else { player.bombs++; popups.push({ x: p.x, y: p.y - 12, t: 1.2, text: '+1 BOMB', col: '#fca044' }); }
+  burst(p.x, p.y, 16, 100, heart ? ['#f83800', '#fc74b4', '#fcfcfc'] : ['#fca044', '#f8d878', '#fcfcfc'], 2, 0.4);
+  play('powerUp');
+}
+
+// ---- Bombs: a shockwave from your ship wipes out every ship and shot on screen as it passes
+// and slams bosses for a big chunk of health ----
+const BOMB_SPEED = 1500, BOMB_REACH = 1250;
+const BOMB_CORE_DMG = 0.15, BOMB_PART_DMG = 0.4;   // fraction of max health
+function useBomb() {
+  if (!player || player.dead || state !== 'play' || bombFx) return;
+  if (player.bombs <= 0) { play('deny'); return; }
+  player.bombs--;
+  bombFx = { x: player.x, y: player.y, r: 0, hit: new Set() };
+  player.inv = Math.max(player.inv, 1.2);
+  flashScreen(0.45);
+  shake = Math.max(shake, 0.6);
+  play('bomb');
+}
+function updateBomb(dt) {
+  const fx = bombFx;
+  fx.r += BOMB_SPEED * dt;
+  const inR = (x, y) => Math.hypot(x - fx.x, y - fx.y) < fx.r;
+  for (let i = eBullets.length - 1; i >= 0; i--) {
+    const b = eBullets[i];
+    if (inR(b.x, b.y)) { eBullets.splice(i, 1); burst(b.x, b.y, 3, 50, ['#fca044', '#fcfcfc'], 2, 0.3); }
+  }
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i];
+    if (inR(r.x, r.y)) { rockets.splice(i, 1); burst(r.x, r.y, 8, 80, FIRE_COLS, 2, 0.4); }
+  }
+  for (const e of enemies.slice()) {
+    if (e.boss || !e.alive || !inR(e.x, e.y)) continue;
+    if (e.x < -e.w / 2 || e.x > W + e.w / 2 || e.y < -e.h / 2 || e.y > H + e.h / 2) continue;   // only what's on screen
+    killEnemy(e);
+  }
+  for (const b of bosses.slice()) {
+    if (b.dying !== undefined || fx.hit.has(b) || !inR(b.x, b.y)) continue;
+    fx.hit.add(b);
+    for (const p of [...b.parts, b.core]) {
+      if (!p.alive) continue;
+      const dmg = p.maxHp * (p.part === 'core' ? BOMB_CORE_DMG : BOMB_PART_DMG);
+      p.hp -= dmg; p.flash = 0.3;
+      burst(p.x, p.y, 30, 200, FIRE_COLS.concat(b.def.kc), 4, 0.8);
+      popups.push({ x: p.x, y: p.y - 20, t: 1.2, text: '-' + Math.round(dmg), col: '#f83800' });
+      if (p.hp <= 1e-6) killEnemy(p);
+      if (b.dying !== undefined) break;   // core went down and took everything with it
+    }
+    play('bigExplode');
+  }
+  if (fx.r > BOMB_REACH) bombFx = null;
+}
+function flashScreen(t) { flashT = Math.max(flashT, t); flashMax = Math.max(flashT, 0.01); }
+
+// ---- Stardust gems: scatter from a wreck and drift down; fly near them to collect ----
+// Big gems are worth 5, small ones 1. Uncollected gems fade out after GEM_LIFE seconds.
+function spawnDust(x, y, n) {
+  const vals = [];
+  for (let big = Math.floor(n / 5); big > 0; big--) vals.push(5);
+  for (let s = n % 5; s > 0; s--) vals.push(1);
+  for (const val of vals) {
+    const a = Math.random() * Math.PI * 2, v = rand(40, vals.length > 1 ? 130 : 30);
+    dust.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, val, ph: Math.random() * 10 });
+  }
+}
+function updateDust(dt) {
+  const drag = Math.pow(0.92, dt * 60);
+  const alive = player && !player.dead;
+  for (let i = dust.length - 1; i >= 0; i--) {
+    const d = dust[i];
+    d.t += dt;
+    d.vx *= drag;
+    d.vy += (45 - d.vy) * Math.min(1, dt * 1.5);     // settle into a slow downward drift
+    if (alive) {
+      const dx = player.x - d.x, dy = player.y - d.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      if (dist < GEM_GRAB) {
+        dust.splice(i, 1);
+        runDust += d.val;
+        dustPulse = 0.12;
+        burst(d.x, d.y, d.val > 1 ? 10 : 4, 60, d.val > 1 ? GEM_BIG_COLS : DUST_COLS, 2, 0.3);
+        popups.push({ x: d.x, y: d.y - 10, t: 0.6, text: '+' + d.val, col: d.val > 1 ? '#fc74b4' : '#7cf8fc' });
+        if (time - pickupT > 0.035) { pickupT = time; play('pickup'); }
+        continue;
+      }
+      const ship = curShip();
+      if (dist < ship.magnet) {     // pull toward the ship: range and strength depend on the model
+        const pull = (0.25 + 0.75 * (1 - dist / ship.magnet)) * ship.pull * dt;
+        d.x += dx / dist * pull; d.y += dy / dist * pull;
+      }
+    }
+    d.x += d.vx * dt; d.y += d.vy * dt;
+    d.x = Math.min(W - 8, Math.max(8, d.x));
+    if (d.t > GEM_LIFE || d.y > H + 12) dust.splice(i, 1);
+  }
+}
+
+function damagePlayer(n) {
+  if (dev.on && dev.god) { player.inv = 0.3; return; }
+  player.lives = Math.max(0, player.lives - n);
+  shake = 0.3;
+  burst(player.x, player.y, 10, 90, ['#fcfcfc', '#3cbcfc', '#f83800'], 2, 0.4);
+  if (player.lives <= 0) {
+    player.dead = true;
+    player.deadT = 1.8;
+    burst(player.x, player.y, 60, 220, FIRE_COLS.concat(['#3cbcfc', '#fcfcfc']), 4, 1.0);
+    play('bigExplode');
+    shake = 0.6;
+    stopMusic();
+  } else {
+    player.inv = INVULN_TIME;
+    play('hit');
+  }
+}
+
+function endRun(win = false) {
+  state = 'gameover';
+  victory = win;
+  if (win) stopMusic();
+  acceptT = 0.8;
+  recordRun();
+  play('gameOver');
+}
+// Leave mid-run from the pause menu: the stardust you've collected is kept and the run is logged.
+function quitToHangar() {
+  recordRun();
+  paused = false; resetAsk = false;
+  stopMusic();
+  enemies = []; groups = []; bosses = []; pBullets = []; eBullets = []; rockets = []; particles = []; popups = []; arcs = [];
+  shopMessage('RUN ABANDONED: +' + runDust + ' STARDUST', '#7cf8fc');
+  openShop();
+  shopMsgT = 2.5;
+}
+function recordRun() {
+  dust = []; pickups = []; bombFx = null;   // anything left floating is lost
+  saveBest();
+  save.dust += runDust;
+  save.runCount = (save.runCount || 0) + 1;
+  save.runs.push({ n: save.runCount, s: score, w: waveIdx + 1, d: runDust, sh: save.ship, t: Date.now() });
+  if (save.runs.length > 50) save.runs.splice(0, save.runs.length - 50);
+}
+
+function saveBest() {
+  if (score > best) {
+    best = score; newBest = true;
+  }
+}
+
+// ============================================================
+//  HANGAR: ships, weapon slots + weapons, run history
+// ============================================================
+const TABS = ['SHIPS', 'WEAPONS', 'HISTORY'];
+function openShop() {
+  state = 'shop';
+  resetAsk = false;
+  acceptT = 0.25;
+  shopMsgT = 0; shopFlashT = 0;
+  shipSel = save.ship;
+  if (!save.slotOpen[activeSlot]) activeSlot = 1;
+  histSel = save.runs.length - 1;
+  histStart = Math.max(0, save.runs.length - 10);
+}
+function shopMessage(text, col) { shopMsg = { text, col }; shopMsgT = 1.8; }
+function flash(key) { flashKey = key; shopFlashT = 0.35; }
+// Spend stardust; complains and returns false if the bank is short.
+function pay(cost) {
+  if (save.dust < cost) { shopMessage('NOT ENOUGH STARDUST', '#f83800'); play('deny'); return false; }
+  save.dust -= cost;
+  play('powerUp');
+  return true;
+}
+const sideSlotsOpen = () => (save.slotOpen[0] ? 1 : 0) + (save.slotOpen[2] ? 1 : 0);
+const slotCost = () => SLOT_COST[sideSlotsOpen()];
+
+function shipAction(i) {
+  shipSel = i;
+  const s = SHIPS[i];
+  if (save.owned[i]) {
+    if (save.ship === i) { play('select'); return; }
+    save.ship = i;
+    shopMessage('NOW FLYING THE ' + s.name, '#58d854');
+    play('select');
+  } else {
+    if (!pay(s.cost)) return;
+    save.owned[i] = true;
+    save.ship = i;
+    shopMessage('NEW SHIP: ' + s.name + '!', '#f8d878');
+    burst(760, 230, 40, 180, ['#f8d878', '#fcfcfc', '#fca044'], 3, 0.8);
+  }
+  flash('ship' + i);
+}
+function slotAction(k) {
+  wRow = 0; wCol = k;
+  if (!save.slotOpen[k]) {
+    if (!pay(slotCost())) return;
+    save.slotOpen[k] = true;
+    activeSlot = k;
+    shopMessage(SLOT_NAMES[k] + ' SLOT UNLOCKED!', '#58d854');
+    flash('slot' + k);
+    return;
+  }
+  activeSlot = k;
+  shopMessage('PICK A WEAPON FOR THE ' + SLOT_NAMES[k] + ' SLOT', '#7cf8fc');
+  play('select');
+}
+function weaponAction(r, c) {
+  wRow = r; wCol = c;
+  const w = WEAPONS[r - 1], st = save.weapons[w.id];
+  if (c === 0) {
+    if (!st.own) {
+      if (!pay(w.cost)) return;
+      st.own = true;
+      shopMessage(w.name + ' BOUGHT!', '#f8d878');
+      flash('w' + r + 'c0');
+      if (!save.slots[activeSlot]) save.slots[activeSlot] = w.id;
+      return;
+    }
+    // a weapon can sit in any number of slots at once
+    if (save.slots[activeSlot] === w.id) {
+      if (activeSlot === 1) { shopMessage('THE MIDDLE SLOT CANNOT BE EMPTY', '#fca044'); play('deny'); return; }
+      save.slots[activeSlot] = null;
+      shopMessage(w.name + ' REMOVED', '#bcbcbc');
+    } else {
+      save.slots[activeSlot] = w.id;
+      shopMessage(w.name + ' > ' + SLOT_NAMES[activeSlot] + ' SLOT', '#58d854');
+    }
+    play('select');
+    flash('slot' + activeSlot);
+    return;
+  }
+  const key = c === 1 ? 'rate' : 'pow';
+  if (!st.own) { shopMessage('BUY THE ' + w.name + ' FIRST', '#fca044'); play('deny'); return; }
+  if (st[key] >= UP_MAX) { shopMessage('ALREADY MAXED', '#f8d878'); play('deny'); return; }
+  if (!pay(upCost(w.id, st[key]))) return;
+  st[key]++;
+  shopMessage(w.name + (c === 1 ? ' FIRE RATE ' : ' POWER ') + st[key] + '/' + UP_MAX, '#58d854');
+  flash('w' + r + 'c' + c);
+}
+function shopActivate() {
+  if (shopTab === 0) shipAction(shipSel);
+  else if (shopTab === 1) { if (wRow === 0) slotAction(wCol); else weaponAction(wRow, wCol); }
+}
+function shopNav(dx, dy) {
+  play('select');
+  if (shopTab === 0) {
+    const c = (shipSel % 5 + dx + 5) % 5, r = ((shipSel / 5 | 0) + dy + 2) % 2;
+    shipSel = r * 5 + c;
+  } else if (shopTab === 1) {
+    wRow = (wRow + dy + WEAPONS.length + 1) % (WEAPONS.length + 1);
+    wCol = (wCol + dx + 3) % 3;
+  } else if (dx) moveHist(dx);
+}
+function setTab(t) { shopTab = (t + TABS.length) % TABS.length; play('select'); }
+function moveHist(d) {
+  const n = save.runs.length;
+  if (!n) return;
+  histSel = Math.max(0, Math.min(n - 1, histSel + d));
+  if (histSel < histStart) histStart = histSel;
+  if (histSel >= histStart + 10) histStart = histSel - 9;
+  play('select');
+}
+
+// ============================================================
+//  UPDATE
+// ============================================================
+function update(dt) {
+  time += dt;
+  const running = player && !player.dead && (state === 'intro' || state === 'play' || state === 'cleared');
+  const bgTarget = running ? 1 + Math.min(waveIdx, 20) * 0.18 : 1;
+  bgMul += (bgTarget - bgMul) * Math.min(1, dt * 0.7);
+  for (const s of stars) {
+    s.y += s.sp * bgMul * dt;
+    if (s.y > H) { s.y -= H; s.x = Math.random() * W; }
+  }
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    p.vx *= 0.97; p.vy *= 0.97;
+    p.life -= dt;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const p = popups[i];
+    p.y -= 30 * dt; p.t -= dt;
+    if (p.t <= 0) popups.splice(i, 1);
+  }
+  if (shake > 0) shake -= dt;
+  if (flashT > 0) flashT -= dt;
+  quake = Math.max(0, quake - dt * 6);
+  if (acceptT > 0) acceptT -= dt;
+  if (dustPulse > 0) dustPulse -= dt;
+  if (shopMsgT > 0) shopMsgT -= dt;
+  if (shopFlashT > 0) shopFlashT -= dt;
+  if (state !== 'shop') hits = [];
+
+  if (state === 'title' || state === 'gameover' || state === 'shop') { spaceQueued = false; return; }
+
+  updatePlayer(dt);
+  if (state === 'play') updateEnemies(dt);
+  updateProjectiles(dt);
+  updateDust(dt);
+  updatePickups(dt);
+  if (bombFx) updateBomb(dt);
+  if (state === 'play' || state === 'cleared') collisions();
+
+  // ---- state transitions ----
+  if (player.dead) {
+    player.deadT -= dt;
+    if (player.deadT <= 0) endRun();
+    return;
+  }
+  if (state === 'intro') {
+    stateT -= dt;
+    if (stateT <= 0) beginWave();
+  } else if (state === 'play' && spawnIdx >= wave.groups.length && enemies.length === 0 && bosses.length === 0 && !bombFx) {
+    state = 'cleared';
+    stateT = 1.4;
+    for (const b of eBullets) burst(b.x, b.y, 3, 40, ['#f83800', '#fca044'], 2, 0.3);
+    for (const r of rockets) burst(r.x, r.y, 8, 80, FIRE_COLS, 2, 0.4);
+    eBullets = []; rockets = [];
+  } else if (state === 'cleared') {
+    stateT -= dt;
+    if (stateT <= 0) nextWave();
+  }
+}
+
+function updatePlayer(dt) {
+  if (player.dead) { spaceQueued = false; return; }
+  let mx = 0, my = 0;
+  if (keys.ArrowLeft || keys.KeyA) mx -= 1;
+  if (keys.ArrowRight || keys.KeyD) mx += 1;
+  if (keys.ArrowUp || keys.KeyW) my -= 1;
+  if (keys.ArrowDown || keys.KeyS) my += 1;
+  if (mx && my) { mx *= Math.SQRT1_2; my *= Math.SQRT1_2; }
+  const speed = moveSpeed();
+  const hw = shipSpr().width / 2, hh = shipSpr().height / 2;
+  player.x = Math.min(W - hw, Math.max(hw, player.x + mx * speed * dt));
+  player.y = Math.min(H - hh, Math.max(hh, player.y + my * speed * dt));
+
+  // each unlocked slot fires its own weapon on its own cooldown
+  const firing = keys.Space || spaceQueued || save.autoFire;
+  const sw = shipSpr().width;
+  let sound = null;
+  for (let k = 0; k < 3; k++) {
+    if (player.cds[k] > 0) player.cds[k] -= dt;
+    const id = save.slots[k];
+    if (!id || !save.slotOpen[k] || !firing || player.cds[k] > 0) continue;
+    const ox = player.x + (k - 1) * sw * 0.36, oy = player.y - hh + (k === 1 ? 0 : 10);
+    const snd = fireWeapon(id, ox, oy);
+    if (snd === false) { player.cds[k] = 0.05; continue; }   // arc coil found nothing in range
+    player.cds[k] = wCd(id);
+    if (!sound || k === 1) sound = snd;
+  }
+  if (sound) play(sound);
+  spaceQueued = false;
+  if (player.inv > 0) player.inv -= dt;
+}
+
+// Fire one weapon from (x, y). Bullets carry their damage, hitbox and pierce count.
+// Returns the sound to play, or false if nothing was fired.
+function fireWeapon(id, x, y) {
+  const dmg = wDmg(id);
+  const pb = o => pBullets.push({ x, y, vx: 0, vy: -520, w: 4, h: 10, dmg, pierce: 0, kind: id, t: 0, ...o });
+  switch (id) {
+    case 'pulse':
+      pb(); return 'shoot';
+    case 'ricochet':   // angled bolts that bounce off the side walls twice
+      for (const side of [-1, 1]) pb({ vx: side * 420, vy: -400, w: 6, h: 6, bounces: 2 });
+      return 'shoot';
+    case 'vulcan':
+      pb({ vx: rand(-40, 40), vy: -640, w: 3, h: 8 }); return 'shoot';
+    case 'twin':
+      pb({ x: x - 8, vy: -560 }); pb({ x: x + 8, vy: -560 }); return 'shoot';
+    case 'spread':
+      for (let i = -2; i <= 2; i++) {
+        const a = -Math.PI / 2 + i * 0.2;
+        pb({ vx: Math.cos(a) * 500, vy: Math.sin(a) * 500, w: 5, h: 5 });
+      }
+      return 'shoot';
+    case 'lance':      // goes through up to 3 ships, hitting each once
+      pb({ vy: -680, w: 6, h: 20, pierce: 2, hits: [] }); return 'lance';
+    case 'seeker':     // launched sideways, then home in
+      for (const side of [-1, 1])
+        pb({ x: x + side * 6, y: y + 12, vx: side * 140, vy: -240, w: 6, h: 6, target: null });
+      return 'missile';
+    case 'wave':
+      for (const side of [-1, 1]) pb({ x0: x, side, vy: -420, w: 6, h: 6 });
+      return 'lance';
+    case 'flak':
+      pb({ vy: -380, w: 8, h: 8 }); return 'missile';
+    case 'rail':
+      pb({ vy: -1500, w: 6, h: 34, pierce: 99, hits: [] }); return 'lance';
+    case 'arc': {      // instant: zap the nearest ship in range, then chain
+      let from = { x, y }, e = nearestEnemy(x, y, 300);
+      if (!e) return false;
+      const pts = [from], hit = [];
+      while (e && hit.length < 4) {
+        hit.push(e); pts.push({ x: e.x, y: e.y });
+        from = e;
+        e = nearestEnemy(from.x, from.y, 170, hit);
+      }
+      for (const t of hit) if (t.alive) hitEnemy(t, dmg, t.x, t.y);
+      arcs.push({ pts, t: 0.12 });
+      return 'zap';
+    }
+  }
+}
+function nearestEnemy(x, y, range = Infinity, skip = null) {
+  let best = null, bd = range;
+  for (const e of enemies) {
+    if (!e.alive || e.alpha < 0.5 || e.y < 0 || e.x < 0 || e.x > W || (skip && skip.includes(e))) continue;
+    const d = Math.hypot(e.x - x, e.y - y);
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
+
+function updateEnemies(dt) {
+  const cfg = wave;
+
+  // ---- spawn the next group (sooner if the screen is already empty) ----
+  if (spawnIdx < cfg.groups.length) {
+    spawnT += dt;
+    const spec = cfg.groups[spawnIdx];
+    if (spawnT >= spec.delay || (enemies.length === 0 && spawnT >= 0.8)) {
+      spawnGroup(spec);
+      spawnIdx++;
+      spawnT = 0;
+    }
+  }
+
+  // ---- group movement: enter -> hover -> leave ----
+  for (let gi = groups.length - 1; gi >= 0; gi--) {
+    const g = groups[gi];
+    g.t += dt;
+    if (g.phase === 'enter') {
+      g.y += g.enter * dt;
+      if (g.y >= g.hoverY) { g.y = g.hoverY; g.phase = 'hover'; g.ht = 0; }
+    } else if (g.phase === 'hover') {
+      g.ht += dt;
+      if (g.ht >= g.hover) g.phase = 'leave';
+    } else {
+      g.vy = Math.min(LEAVE_SPEED, g.vy + 140 * dt);
+      g.y += g.vy * dt;
+    }
+    const sx = Math.sin(g.t * g.swayF + g.ph) * g.sway;
+    const bob = g.phase === 'hover' ? Math.sin(g.ht * 2.5) * 4 : 0;
+    for (const e of g.members) {
+      if (!e.alive || e.free) continue;   // free-roaming ships steer themselves
+      e.x = g.x + sx + e.ox;
+      e.y = g.y + e.oy + bob;
+      // flew off the bottom: gone, no penalty
+      if (e.y - e.h / 2 > H) removeEnemy(e);
+    }
+    if (!g.members.some(e => e.alive && !e.free)) groups.splice(gi, 1);
+  }
+  for (const b of bosses.slice()) updateBoss(b, dt);
+
+  let pendingRockets = rockets.length;
+  for (const e of enemies) if (e.type === 'G' && e.warn > 0) pendingRockets++;
+
+  for (const e of enemies.slice()) {
+    if (!e.alive) continue;
+    e.t += dt;
+    if (e.flash > 0) e.flash -= dt;
+    if (e.type === 'K') {               // knight: shield on 2.5s, off 1.6s
+      e.shT -= dt;
+      if (e.shT <= 0) { e.shield = !e.shield; e.shT = e.shield ? 2.5 : 1.6; }
+    }
+    if (e.boss) { updateBossPart(e, dt, cfg); continue; }
+    if (e.cross) { updateCrosser(e, dt, cfg); continue; }
+    const entered = e.free || e.grp.phase !== 'enter';
+    const canAct = entered && e.y > 10 && e.y < H - 80 && !player.dead;
+    const solo = BEHAVIOUR[e.type];
+    if (solo) { solo(e, dt, cfg, canAct); continue; }
+
+    // ---- formation ships: each type has its own weapon ----
+    if (tickLaser(e, dt)) continue;
+    if (canAct) {
+      e.fireT -= dt;
+      if (e.fireT <= 0) {
+        e.fireT = rand(cfg.fire[0], cfg.fire[1]) * (FIRE_MUL[e.type] || 1);
+        SHOOT[e.type](e, cfg);
+      }
+    }
+
+    if (e.type === 'G' && entered) {
+      if (e.warn > 0) {
+        e.warn -= dt;
+        if (e.warn <= 0) {
+          if (!player.dead) {
+            const ox = e.x, oy = e.y + e.h / 2;
+            const dx = player.x - ox, dy = player.y - oy;
+            const d = Math.hypot(dx, dy) || 1;
+            rockets.push({ x: ox, y: oy, vx: dx / d * ROCKET_SPEED, vy: dy / d * ROCKET_SPEED });
+            play('rocket');
+          }
+          e.rocketT = rand(cfg.rocket[0], cfg.rocket[1]);
+        }
+      } else if (canAct) {
+        e.rocketT -= dt;
+        if (e.rocketT <= 0) {
+          if (pendingRockets < cfg.maxRockets) {
+            e.warn = WARN_TIME;
+            pendingRockets++;
+            play('warn');
+          } else {
+            e.rocketT = rand(1, 2.5);
+          }
+        }
+      }
+    }
+  }
+}
+
+// Laser beam (dreadnought, lancer, boss laser parts): charge, then fire straight down.
+// Returns true while the laser is busy so the ship does nothing else.
+function tickLaser(e, dt) {
+  if (!e.laser) return false;
+  e.laser.t -= dt;
+  if (e.laser.phase === 'charge' && e.laser.t <= 0) {
+    e.laser.phase = 'fire'; e.laser.t = e.laser.dur;
+    play('laserFire'); shake = Math.max(shake, e.laser.half > 6 ? 0.25 : 0.1);
+  } else if (e.laser.phase === 'fire' && e.laser.t <= 0) {
+    e.laser = null; e.atkT = rand(1.4, 2.2) + (e.boss ? 1.5 : 0);
+  }
+  return true;
+}
+
+// ---- formation ship weapons ----
+const FIRE_MUL = { B: 1.4, L: 1.6, H: 1.5, F: 1.5, M: 1.2, K: 1.1 };
+const SHOOT = {
+  S(e, cfg) {
+    const ox = e.x, oy = e.y + e.h / 2;
+    eShot(ox, oy, Math.random() < cfg.aim ? aimAt(ox, oy) : Math.PI / 2, cfg.bspeed);
+    play('enemyShot');
+  },
+  G(e, cfg) {
+    const ox = e.x, oy = e.y + e.h / 2;
+    const ang = Math.random() < cfg.aim ? aimAt(ox, oy) : Math.PI / 2;
+    if (cfg.volley > 1) eFan(ox, oy, ang, cfg.volley, 0.22, cfg.bspeed); else eShot(ox, oy, ang, cfg.bspeed);
+    play('enemyShot');
+  },
+  B(e) {        // bomb: falls slowly, then bursts into a ring
+    eBullets.push({ x: e.x, y: e.y + e.h / 2, vx: 0, vy: 110, kind: 'bomb', t: 0, fuse: rand(0.9, 1.4) });
+    play('missile');
+  },
+  L(e) {        // short, thin laser
+    e.laser = { phase: 'charge', t: 0.8, half: 5, dur: 0.45 };
+    play('laserCharge');
+  },
+  H(e) {        // homing missile
+    eHoming(e.x, e.y + e.h / 2, Math.PI / 2);
+    play('rocket');
+  },
+  K(e, cfg) {   // aimed double shot
+    const ox = e.x, oy = e.y + e.h / 2;
+    eFan(ox, oy, aimAt(ox, oy), 2, 0.1, cfg.bspeed);
+    play('enemyShot');
+  },
+  X(e, cfg) {
+    const ox = e.x, oy = e.y + e.h / 2;
+    eShot(ox, oy, aimAt(ox, oy), cfg.bspeed);
+    play('enemyShot');
+  },
+  M(e) {        // mine: drifts slowly and hangs around for a while
+    eBullets.push({ x: e.x, y: e.y + e.h / 2, vx: rand(-20, 20), vy: 30, kind: 'mine', t: 0, life: 7 });
+    play('select');
+  },
+  F(e, cfg) {   // pulse ring
+    const k = cfg.n >= 15 ? 12 : 8, a0 = Math.random();
+    for (let i = 0; i < k; i++) eShot(e.x, e.y, a0 + i * Math.PI * 2 / k, cfg.bspeed * 0.55, 'p');
+    play('enemyShot');
+  },
+};
+
+// ---- free-roaming and heavy types steer themselves ----
+const BEHAVIOUR = {
+  I: (e, dt, cfg) => updateInterceptor(e, dt, cfg),
+  P: (e, dt, cfg) => updatePhantom(e, dt, cfg),
+  D: (e, dt, cfg, canAct) => updateDread(e, dt, cfg, canAct),
+  W: updateWasp, Z: updateSkimmer, N: updateSniper, E: updateEcho,
+  T: updateSentry, C: updateCarrier, O: updateOrbiter, R: updateReaper,
+};
+const offScreen = (e, m = 40) => e.y > H + m || e.y < -m * 2 || e.x < -m || e.x > W + m;
+
+// Wasp: small kamikaze that homes in on you, then gives up and flies off.
+function updateWasp(e, dt, cfg) {
+  if (!e.free) {
+    if (e.grp.phase === 'enter' && e.t < 0.5) return;
+    e.free = true;
+  }
+  if (e.vx === undefined) { e.vx = 0; e.vy = 160; }
+  e.rotate = true;
+  e.life = (e.life ?? rand(5, 7)) - dt;
+  const sp = Math.min(240, 160 + cfg.n * 4);
+  let ang = Math.atan2(e.vy, e.vx);
+  const want = e.life > 0 && !player.dead ? aimAt(e.x, e.y) : Math.PI / 2;
+  let d = Math.atan2(Math.sin(want - ang), Math.cos(want - ang));
+  ang += Math.max(-2.4 * dt, Math.min(2.4 * dt, d));
+  const v = Math.min(sp, Math.hypot(e.vx, e.vy) + 300 * dt);
+  e.vx = Math.cos(ang) * v; e.vy = Math.sin(ang) * v; e.ang = ang;
+  e.x += e.vx * dt; e.y += e.vy * dt;
+  if (e.life < 0 && offScreen(e)) removeEnemy(e);
+}
+// Skimmer: zig-zags down the screen, bouncing off the walls, firing sideways.
+function updateSkimmer(e, dt, cfg, canAct) {
+  if (!e.free) {
+    if (e.grp.phase === 'enter') return;
+    e.free = true; e.vx = (Math.random() < 0.5 ? -1 : 1) * rand(150, 200) * cfg.speedMul; e.vy = 70;
+  }
+  e.x += e.vx * dt; e.y += e.vy * dt;
+  if (e.x < 20 || e.x > W - 20) { e.vx = -e.vx; e.x = Math.max(20, Math.min(W - 20, e.x)); }
+  e.fireT -= dt;
+  if (e.fireT <= 0 && e.y < H - 120 && !player.dead) {
+    e.fireT = rand(0.8, 1.2);
+    eShot(e.x, e.y, 0, cfg.bspeed * 0.8); eShot(e.x, e.y, Math.PI, cfg.bspeed * 0.8);
+    play('enemyShot');
+  }
+  if (e.y > H + 30) removeEnemy(e);
+}
+// Sniper: parks near the top, tracks you with a sight line, then fires one very fast shot.
+function updateSniper(e, dt, cfg) {
+  if (!e.free) {
+    if (e.grp.phase === 'enter') return;
+    e.free = true; e.mode = 'move'; e.ty = rand(50, 100); e.shots = 3;
+  }
+  if (e.mode === 'move') {
+    e.y += (e.ty - e.y) * Math.min(1, dt * 3);
+    if (Math.abs(e.y - e.ty) < 2) { e.mode = 'aim'; e.mt = 1.1; }
+  } else if (e.mode === 'aim') {
+    e.mt -= dt;
+    if (e.mt > 0.3 && !player.dead) e.aim = aimAt(e.x, e.y);   // locks on for the last 0.3s
+    e.warn = e.mt < 0.3 ? 1 : 0;
+    if (e.mt <= 0) {
+      e.warn = 0;
+      if (!player.dead) eShot(e.x, e.y + 10, e.aim, Math.min(760, cfg.bspeed * 2.2), 'snipe');
+      play('lance');
+      e.mode = --e.shots > 0 ? 'rest' : 'leave'; e.mt = 1.0;
+    }
+  } else if (e.mode === 'rest') {
+    e.mt -= dt;
+    if (e.mt <= 0) { e.mode = 'aim'; e.mt = 1.1; }
+  } else {
+    e.y -= 160 * dt;
+    if (e.y < -40) removeEnemy(e);
+  }
+}
+// Echo: shadows your x position from above and fires straight down.
+function updateEcho(e, dt, cfg) {
+  if (!e.free) {
+    if (e.grp.phase === 'enter') return;
+    e.free = true; e.ty = rand(80, 140); e.life = rand(8, 11);
+  }
+  e.life -= dt;
+  if (e.life > 0) {
+    e.y += (e.ty - e.y) * Math.min(1, dt * 2);
+    const dx = player.x - e.x, sp = 130 * cfg.speedMul * dt;
+    e.x += Math.max(-sp, Math.min(sp, dx));
+    e.fireT -= dt;
+    if (e.fireT <= 0 && !player.dead) {
+      e.fireT = rand(1.1, 1.5);
+      eShot(e.x - 6, e.y + 10, Math.PI / 2, cfg.bspeed); eShot(e.x + 6, e.y + 10, Math.PI / 2, cfg.bspeed);
+      play('enemyShot');
+    }
+  } else {
+    e.y += 200 * dt;
+    if (e.y > H + 30) removeEnemy(e);
+  }
+}
+// Sentry: heavy gun platform that sprays a double spiral in bursts.
+function updateSentry(e, dt, cfg, canAct) {
+  if (!canAct) return;
+  e.atkT -= dt;
+  if (e.atkT > 0) { e.burst = 0; return; }
+  e.fireT -= dt;
+  if (e.fireT <= 0) {
+    e.fireT = 0.09;
+    e.spin += 0.42;
+    eShot(e.x, e.y, e.spin, cfg.bspeed * 0.6);
+    eShot(e.x, e.y, e.spin + Math.PI, cfg.bspeed * 0.6);
+    if (++e.burst > 26) e.atkT = rand(1.4, 2.0);
+  }
+}
+// Carrier: launches wasps and fires a slow aimed fan.
+function updateCarrier(e, dt, cfg, canAct) {
+  if (!canAct) return;
+  e.atkT -= dt; e.fireT -= dt;
+  if (e.atkT <= 0) {
+    e.atkT = rand(3, 4);
+    if (enemies.filter(x => x.type === 'W').length < 8)
+      for (const s of [-1, 1]) spawnFree('W', e.x + s * 14, e.y + 14, { vx: s * 80, vy: 100 });
+    play('dive');
+  }
+  if (e.fireT <= 0) {
+    e.fireT = rand(2, 2.8);
+    eFan(e.x, e.y + e.h / 2, aimAt(e.x, e.y), 3, 0.22, cfg.bspeed * 0.75, 'big');
+    play('enemyShot');
+  }
+}
+// Orbiter: circles a point while spraying a rotating cross of shots.
+function updateOrbiter(e, dt, cfg) {
+  if (!e.free) {
+    if (e.grp.phase === 'enter') return;
+    e.free = true; e.cx = Math.max(150, Math.min(W - 150, e.x)); e.cy = e.y + 20; e.oa = -Math.PI / 2;
+    e.life = 12; e.fireT = 0.5;
+  }
+  e.life -= dt;
+  if (e.life > 0) {
+    e.oa += 1.2 * dt;
+    e.x = e.cx + Math.cos(e.oa) * 110; e.y = e.cy + Math.sin(e.oa) * 70;
+    e.fireT -= dt;
+    if (e.fireT <= 0 && !player.dead) {
+      e.fireT = 0.5;
+      e.spin += 0.3;
+      for (let i = 0; i < 4; i++) eShot(e.x, e.y, e.spin + i * Math.PI / 2, cfg.bspeed * 0.55, 'p');
+      play('enemyShot');
+    }
+  } else {
+    e.y += 150 * dt;
+    if (e.y > H + 40) removeEnemy(e);
+  }
+}
+// Reaper: flashes a warning, then slashes across the screen dropping a curtain of shots.
+function updateReaper(e, dt, cfg) {
+  if (!e.free) {
+    if (e.grp.phase === 'enter') return;
+    e.free = true; e.mode = 'rest'; e.mt = 1.0; e.dashes = 4;
+  }
+  e.mt -= dt;
+  if (e.mode === 'rest') {
+    if (e.mt <= 0) {
+      if (e.dashes-- <= 0 || player.dead) { e.mode = 'leave'; return; }
+      e.mode = 'warn'; e.mt = 0.7; e.warn = 0.7; play('warn');
+    }
+  } else if (e.mode === 'warn') {
+    e.warn = e.mt;
+    if (e.mt <= 0) {
+      e.mode = 'dash'; e.warn = 0;
+      e.tx = e.x < W / 2 ? W - 60 : 60; e.ty = rand(90, 260);
+      e.fireT = 0;
+    }
+  } else if (e.mode === 'dash') {
+    const dx = e.tx - e.x, dy = e.ty - e.y, d = Math.hypot(dx, dy), sp = 540 * cfg.speedMul * dt;
+    if (d <= sp) { e.x = e.tx; e.y = e.ty; e.mode = 'rest'; e.mt = 1.0; }
+    else { e.x += dx / d * sp; e.y += dy / d * sp; }
+    e.fireT -= dt;
+    if (e.fireT <= 0) { e.fireT = 0.07; eShot(e.x, e.y + 10, Math.PI / 2, cfg.bspeed * 0.7); }
+    if (Math.random() < 0.6) particles.push({ x: e.x, y: e.y, vx: 0, vy: 0, life: 0.3, max: 0.3, s: 4, col: '#f83800' });
+  } else {
+    e.y -= 220 * dt;
+    if (e.y < -60) removeEnemy(e);
+  }
+}
+
+// Side-crosser: flies horizontally across the screen. Straight flyers take the
+// odd shot at you; spinners do a full loop at spinX, firing along their heading
+// the whole way round, then carry on straight to the far edge.
+function updateCrosser(e, dt, cfg) {
+  const onScreen = e.x > 16 && e.x < W - 16;
+  if (e.mode === 'fly') {
+    if (e.spin && !e.spun && (e.dir > 0 ? e.x >= e.spinX : e.x <= e.spinX)) {
+      e.mode = 'spin'; e.spinA = 0; e.shotT = 0.05;
+    } else if (!e.spin && onScreen && !player.dead) {
+      e.fireT -= dt;
+      if (e.fireT <= 0) {
+        e.fireT = rand(cfg.fire[0], cfg.fire[1]);
+        // shots go straight out of the nose, along the direction of flight
+        const nx = e.x + Math.cos(e.ang) * e.w / 2, ny = e.y + Math.sin(e.ang) * e.h / 2;
+        if (e.type === 'G' && cfg.volley > 1) eFan(nx, ny, e.ang, cfg.volley, 0.22, cfg.bspeed);
+        else eShot(nx, ny, e.ang, cfg.bspeed);
+        play('enemyShot');
+      }
+    }
+  } else {   // spin: turn a full circle (dipping down first), shooting as it goes
+    const step = e.dir * Math.PI * 2 / SPIN_TIME * dt;
+    e.ang += step; e.spinA += Math.abs(step);
+    e.shotT -= dt;
+    if (e.shotT <= 0 && !player.dead) {
+      e.shotT = 0.2;
+      eShot(e.x + Math.cos(e.ang) * 12, e.y + Math.sin(e.ang) * 12, e.ang, cfg.bspeed * 0.75);
+      play('enemyShot');
+    }
+    if (e.spinA >= Math.PI * 2) { e.ang = e.dir > 0 ? 0 : Math.PI; e.mode = 'fly'; e.spun = true; }
+  }
+  e.x += Math.cos(e.ang) * e.sp * dt;
+  e.y += Math.sin(e.ang) * e.sp * dt;
+  if (e.dir > 0 ? e.x > W + 60 : e.x < -60) removeEnemy(e);
+}
+
+// Interceptor: breaks formation, weaves erratically, fires aimed shots,
+// then flashes and dives straight at where you are.
+function updateInterceptor(e, dt, cfg) {
+  if (!e.free) {
+    if (e.grp.phase === 'enter') return;
+    e.breakT -= dt;
+    if (e.breakT > 0) return;
+    e.free = true; e.mode = 'weave'; e.vx = 0; e.vy = 0; e.retarget = 0;
+    e.diveT = rand(1.5, 3.5); e.fireT = rand(0.5, 1.2); e.life = rand(7, 10);
+  }
+  const sp = 230 * cfg.speedMul;
+  if (e.mode === 'weave') {
+    e.retarget -= dt;
+    if (e.retarget <= 0) { e.retarget = rand(0.3, 0.8); e.tx = rand(40, W - 40); e.ty = rand(60, H * 0.5); }
+    const dx = e.tx - e.x, dy = e.ty - e.y, d = Math.hypot(dx, dy) || 1;
+    const k = Math.min(1, dt * 4);
+    e.vx += (dx / d * sp - e.vx) * k;
+    e.vy += (dy / d * sp - e.vy) * k;
+    e.fireT -= dt;
+    if (e.fireT <= 0 && !player.dead) {
+      e.fireT = rand(1.1, 2.0) / cfg.speedMul;
+      eShot(e.x, e.y + e.h / 2, aimAt(e.x, e.y), cfg.bspeed * 1.1);
+      play('enemyShot');
+    }
+    e.diveT -= dt; e.life -= dt;
+    if (player.dead) { if (e.life <= 0) { e.mode = 'dash'; e.vx = 0; e.vy = 400; } }
+    else if (e.diveT <= 0 || e.life <= 0) { e.mode = 'aim'; e.warn = 0.5; play('dive'); }
+  } else if (e.mode === 'aim') {
+    const f = Math.pow(0.85, dt * 60);
+    e.vx *= f; e.vy *= f;
+    e.warn -= dt;
+    if (e.warn <= 0) {
+      e.warn = 0;
+      const a = aimAt(e.x, e.y), ds = 480 + cfg.n * 10;
+      e.vx = Math.cos(a) * ds; e.vy = Math.sin(a) * ds;
+      e.mode = 'dash';
+    }
+  } else {   // dash: straight line until it leaves the screen
+    if (Math.random() < 0.7)
+      particles.push({ x: e.x, y: e.y, vx: rand(-20, 20), vy: rand(-20, 20), life: 0.25, max: 0.25, s: 3,
+                       col: Math.random() < 0.5 ? '#f83800' : '#fca044' });
+    if (e.y > H + 30 || e.y < -40 || e.x < -40 || e.x > W + 40) { removeEnemy(e); return; }
+  }
+  e.x += e.vx * dt; e.y += e.vy * dt;
+}
+
+// Phantom: fades out and teleports somewhere random (never right on top of you),
+// fires a spread aimed at you, and finally warps away. Can't be hit while faded.
+function updatePhantom(e, dt, cfg) {
+  if (!e.free) {
+    if (e.grp.phase === 'enter') return;
+    e.free = true; e.mode = 'idle'; e.mt = rand(0.6, 1.2); e.shot = false;
+    e.jumps = 3 + Math.floor(cfg.n / 4);
+  }
+  e.mt -= dt;
+  if (e.mode === 'idle') {
+    e.x += Math.sin(e.t * 3) * 25 * dt;
+    if (!e.shot && e.mt < 0.5 && !player.dead) {
+      e.shot = true;
+      eFan(e.x, e.y + e.h / 2, aimAt(e.x, e.y), cfg.n >= 10 ? 5 : 3, 0.22, cfg.bspeed * 0.9, 'p');
+      play('enemyShot');
+    }
+    if (e.mt <= 0) { e.mode = 'out'; e.mt = 0.3; }
+  } else if (e.mode === 'out') {
+    e.alpha = Math.max(0, e.mt / 0.3);
+    if (e.mt <= 0) {
+      burst(e.x, e.y, 14, 90, ['#7c7cfc', '#d8d8fc', '#2c2c64'], 2, 0.4);
+      if (--e.jumps < 0) { removeEnemy(e); return; }   // warped away
+      let nx, ny;
+      for (let tries = 0; tries < 12; tries++) {
+        nx = rand(60, W - 60); ny = rand(60, H * 0.5);
+        if (Math.hypot(nx - player.x, ny - player.y) > 180) break;
+      }
+      e.x = nx; e.y = ny;
+      burst(e.x, e.y, 10, 60, ['#7c7cfc', '#d8d8fc'], 2, 0.3);
+      e.mode = 'in'; e.mt = 0.3;
+      play('teleport');
+    }
+  } else {
+    e.alpha = 1 - Math.max(0, e.mt / 0.3);
+    if (e.mt <= 0) { e.alpha = 1; e.mode = 'idle'; e.mt = rand(1.0, 2.0) / cfg.speedMul; e.shot = false; }
+  }
+}
+
+// Dreadnought: slow heavy ship. Cycles between a rotating bullet ring,
+// a heavy aimed fan, and a sweeping laser beam (charge, then fire).
+function updateDread(e, dt, cfg, canAct) {
+  if (tickLaser(e, dt)) return;
+  if (!canAct) return;
+  e.atkT -= dt;
+  if (e.atkT > 0) return;
+  const r = Math.random(), ox = e.x, oy = e.y + e.h / 2;
+  if (r < 0.35) {
+    e.laser = { phase: 'charge', t: 1.0, half: LASER_HALF, dur: 0.9 };
+    play('laserCharge');
+  } else if (r < 0.7) {
+    const k = 12 + Math.min(8, cfg.n);
+    e.spin += 0.3;
+    for (let i = 0; i < k; i++) eShot(e.x, e.y, e.spin + i * Math.PI * 2 / k, cfg.bspeed * 0.7, 'big');
+    play('enemyShot');
+    e.atkT = rand(1.6, 2.4);
+  } else {
+    eFan(ox, oy, aimAt(ox, oy), 5, 0.18, cfg.bspeed, 'big');
+    play('enemyShot');
+    e.atkT = rand(1.2, 2.0);
+  }
+}
+
+function updateProjectiles(dt) {
+  for (let i = pBullets.length - 1; i >= 0; i--) {
+    const b = pBullets[i];
+    b.t += dt;
+    if (b.kind === 'wave') {          // weave around the launch line
+      b.y += b.vy * dt;
+      b.x = b.x0 + Math.sin(b.t * 11) * 34 * b.side;
+      if (b.y < -24) pBullets.splice(i, 1);
+      continue;
+    }
+    if (b.kind === 'flak' && b.t > 0.5) { flakBurst(b); pBullets.splice(i, 1); continue; }
+    if (b.kind === 'seeker') {
+      if (!b.target || !b.target.alive || b.target.alpha < 0.5) b.target = nearestEnemy(b.x, b.y);
+      let ang = Math.atan2(b.vy, b.vx);
+      const sp = Math.min(560, Math.hypot(b.vx, b.vy) + 900 * dt);
+      if (b.target && b.t > 0.12) {
+        let d = Math.atan2(b.target.y - b.y, b.target.x - b.x) - ang;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        ang += Math.max(-7 * dt, Math.min(7 * dt, d));
+      }
+      b.vx = Math.cos(ang) * sp; b.vy = Math.sin(ang) * sp;
+      if (Math.random() < 0.7)
+        particles.push({ x: b.x - b.vx * 0.015, y: b.y - b.vy * 0.015, vx: rand(-15, 15), vy: rand(-15, 15),
+          life: 0.25, max: 0.25, s: 2, col: Math.random() < 0.5 ? '#7c7c7c' : '#fca044' });
+      if (b.t > 3) { pBullets.splice(i, 1); continue; }
+    }
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    if (b.bounces > 0 && (b.x < 4 || b.x > W - 4)) {
+      b.bounces--; b.vx = -b.vx; b.x = Math.min(W - 4, Math.max(4, b.x));
+      burst(b.x, b.y, 4, 50, ['#fc74b4', '#fcfcfc'], 2, 0.2);
+    }
+    if (b.y < -24 || b.y > H + 12 || b.x < -12 || b.x > W + 12) pBullets.splice(i, 1);
+  }
+  for (let i = eBullets.length - 1; i >= 0; i--) {
+    const b = eBullets[i];
+    if (b.t !== undefined) b.t += dt;
+    if (b.kind === 'bomb' && b.t > b.fuse) {          // bomb bursts into a ring
+      eBullets.splice(i, 1);
+      burst(b.x, b.y, 10, 80, ['#f83800', '#fca044', '#f8d878'], 2, 0.3);
+      for (let k = 0; k < 8; k++) eShot(b.x, b.y, k * Math.PI / 4 + 0.39, wave.bspeed * 0.55);
+      play('explode');
+      continue;
+    }
+    if (b.kind === 'homing' && b.t < 1.8 && !player.dead) {   // steer toward the player for a while
+      let ang = Math.atan2(b.vy, b.vx);
+      const d = Math.atan2(Math.sin(aimAt(b.x, b.y) - ang), Math.cos(aimAt(b.x, b.y) - ang));
+      ang += Math.max(-2.6 * dt, Math.min(2.6 * dt, d));
+      b.vx = Math.cos(ang) * 170; b.vy = Math.sin(ang) * 170;
+      if (Math.random() < 0.5) particles.push({ x: b.x, y: b.y, vx: 0, vy: 0, life: 0.25, max: 0.25, s: 2, col: '#7c7c7c' });
+    }
+    if (b.kind === 'mine' && b.t > b.life) { eBullets.splice(i, 1); burst(b.x, b.y, 6, 50, ['#d800cc', '#fcb8fc'], 2, 0.3); continue; }
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    if (b.y > H + 10 || b.y < -10 || b.x < -10 || b.x > W + 10) eBullets.splice(i, 1);
+  }
+  for (let i = arcs.length - 1; i >= 0; i--) if ((arcs[i].t -= dt) <= 0) arcs.splice(i, 1);
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i];
+    r.x += r.vx * dt; r.y += r.vy * dt;
+    if (Math.random() < 0.8)
+      particles.push({ x: r.x - r.vx * 0.02, y: r.y - r.vy * 0.02, vx: rand(-15, 15), vy: rand(-15, 15),
+        life: 0.3, max: 0.3, s: 2, col: Math.random() < 0.5 ? '#7c7c7c' : '#fca044' });
+    if (r.x < -20 || r.x > W + 20 || r.y < -20 || r.y > H + 20) rockets.splice(i, 1);
+  }
+}
+
+// Flak shell pops into a ring of shrapnel.
+function flakBurst(b) {
+  burst(b.x, b.y, 8, 90, ['#fcfcfc', '#bcbcbc', '#fca044'], 2, 0.3);
+  for (let k = 0; k < 8; k++) {
+    const a = k * Math.PI / 4 + 0.2;
+    pBullets.push({ x: b.x, y: b.y, vx: Math.cos(a) * 380, vy: Math.sin(a) * 380, w: 4, h: 4,
+                    dmg: b.dmg * 0.6, pierce: 0, kind: 'shrap', t: 0 });
+  }
+}
+function hitEnemy(e, dmg, x, y) {
+  if (e.boss && e.boss.entering) return;
+  if (e.shield) { burst(x, y, 4, 60, ['#3cbcfc', '#fcfcfc'], 2, 0.2); play('select'); return; }
+  e.hp -= dmg;
+  e.flash = 0.12;
+  if (e.hp <= 1e-6) killEnemy(e);
+  else { play('enemyHit'); burst(x, y, 5, 60, ['#fcfcfc', '#f8d878'], 2, 0.25); }
+}
+
+const LASER_HALF = 9;
+const PW = 22, PH = 26;      // player hitbox
+const EB_SIZE = { big: 10, bomb: 10, mine: 12, homing: 8, snipe: 6 };   // enemy bullet hitboxes
+function collisions() {
+  // player bullets -> enemies (faded phantoms let shots pass through)
+  for (let i = pBullets.length - 1; i >= 0; i--) {
+    const b = pBullets[i];
+    for (const e of enemies) {
+      if (e.y < -e.h / 2 || e.alpha < 0.5 || (b.hits && b.hits.includes(e)) || (e.boss && e.boss.entering)) continue;
+      if (overlap(b.x, b.y, b.w, b.h, e.x, e.y, e.w, e.h)) {
+        hitEnemy(e, b.dmg, b.x, b.y);
+        if (e.shield) { pBullets.splice(i, 1); break; }   // knight's shield stops everything
+        if (b.pierce > 0) { b.pierce--; b.hits.push(e); }
+        else {
+          pBullets.splice(i, 1);
+          if (b.kind === 'flak') flakBurst(b);
+        }
+        break;
+      }
+    }
+  }
+  if (player.dead || player.inv > 0) return;
+
+  for (let i = eBullets.length - 1; i >= 0; i--) {
+    const b = eBullets[i], s = EB_SIZE[b.kind] || 6;
+    if (overlap(b.x, b.y, s, s, player.x, player.y, PW, PH)) {
+      eBullets.splice(i, 1);
+      damagePlayer(1);
+      return;
+    }
+  }
+  for (let i = rockets.length - 1; i >= 0; i--) {
+    const r = rockets[i];
+    if (overlap(r.x, r.y, 8, 8, player.x, player.y, PW, PH)) {
+      rockets.splice(i, 1);
+      burst(r.x, r.y, 16, 120, FIRE_COLS, 3, 0.5);
+      damagePlayer(2);
+      return;
+    }
+  }
+  for (const e of enemies) {
+    if (e.laser && e.laser.phase === 'fire' && player.y > e.y &&
+        Math.abs(player.x - e.x) < e.laser.half + PW / 2) {
+      damagePlayer(1);
+      return;
+    }
+  }
+  for (const b of bosses) {      // the hull itself is solid: flying into it hurts
+    if (b.dying !== undefined) continue;
+    if ([[0, 0], [-8, -10], [8, -10], [-8, 10], [8, 10]].some(([dx, dy]) => onHull(b, player.x + dx, player.y + dy))) {
+      damagePlayer(2);
+      return;
+    }
+  }
+  for (const e of enemies) {
+    if (e.alpha < 0.5) continue;
+    if (overlap(e.x, e.y, e.w - 6, e.h - 6, player.x, player.y, PW, PH)) {
+      if (!e.heavy) killEnemy(e);   // ramming heavy ships and bosses only hurts you
+      damagePlayer(e.ram);
+      return;
+    }
+  }
+}
+
+// ============================================================
+//  DRAW
+// ============================================================
+function blit(spr, x, y) {
+  ctx.drawImage(spr, Math.round(x - spr.width / 2), Math.round(y - spr.height / 2));
+}
+function box(x, y, w, h, fill, edge) {
+  ctx.fillStyle = edge; ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = fill; ctx.fillRect(x + 2, y + 2, w - 4, h - 4);
+}
+// Stardust gem icon centred on (x, y); s = pixel size
+function drawDustIcon(x, y, s, core = '#b8f8fc', body = '#3cbcfc') {
+  x = Math.round(x); y = Math.round(y);
+  ctx.fillStyle = body;
+  ctx.fillRect(x - s, y - 2 * s, 2 * s, 4 * s);
+  ctx.fillRect(x - 2 * s, y - s, 4 * s, 2 * s);
+  ctx.fillStyle = core;
+  ctx.fillRect(x - s, y - s, s, s);
+}
+function drawParticles() {
+  for (const p of particles) {
+    const s = Math.max(1, Math.ceil(p.s * (p.life / p.max)));
+    ctx.fillStyle = p.col;
+    ctx.fillRect(p.x | 0, p.y | 0, s, s);
+  }
+}
+
+function draw() {
+  // space gets redder and the stars stretch into streaks as the run speeds up
+  const heat = Math.min(1, (bgMul - 1) / 3.6);
+  ctx.fillStyle = `rgb(${5 + 21 * heat | 0},${3 + heat | 0},${15 + heat | 0})`;
+  ctx.fillRect(0, 0, W, H);
+  for (const s of stars) {
+    const len = Math.max(0, bgMul - 1.3) * s.sp * 0.035 | 0;
+    ctx.fillStyle = s.col;
+    ctx.fillRect(s.x | 0, (s.y | 0) - len, s.s, s.s + len);
+  }
+
+  if (state === 'shop') {
+    drawShop();
+    drawParticles();
+    drawAudioIcons();
+    drawDev();
+    return;
+  }
+
+  ctx.save();
+  const amp = paused ? 0 : shake > 0 ? 3 : Math.round(quake);
+  if (amp) ctx.translate(((Math.random() * (amp * 2 + 1)) | 0) - amp, ((Math.random() * (amp * 2 + 1)) | 0) - amp);
+  if (state !== 'title') drawWorld();
+  if (dev.on && dev.hitbox && state !== 'title') drawDevHitboxes();
+  drawParticles();
+  for (const p of popups) drawText(p.text, p.x, p.y, 2, p.col);
+  ctx.restore();
+  if (flashT > 0 && state !== 'title') {
+    ctx.fillStyle = `rgba(252,252,252,${Math.min(0.85, flashT / flashMax * 0.85)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  if (state === 'title') drawTitle();
+  else drawHUD();
+
+  if (state === 'intro') {
+    drawText(waveIdx === MAX_WAVES - 1 ? 'FINAL WAVE' : 'WAVE ' + (waveIdx + 1), W / 2, 250, 8, '#f8d878');
+    drawText('GET READY', W / 2, 310, 3, '#fcfcfc');
+    if (wave.boss) { if (blink()) drawText('WARNING - ' + wave.boss.name + ' APPROACHING', W / 2, 350, 3, '#f83800'); }
+    else if (wave.debut.length) drawText('NEW THREAT: ' + wave.debut.map(k => ETYPES[k].name).join(', '), W / 2, 350, 3, '#fca044');
+  }
+  if (state === 'cleared') drawText('WAVE CLEARED', W / 2, 270, 4, '#58d854');
+  if (state === 'gameover') {
+    dim(0.55);
+    if (victory) {
+      drawText('VICTORY!', W / 2, 190, 7, '#58d854');
+      drawText('ALL ' + MAX_WAVES + ' WAVES CLEARED', W / 2, 260, 3, '#f8d878');
+    } else {
+      drawText('GAME OVER', W / 2, 190, 7, '#f83800');
+      drawText('YOU REACHED WAVE ' + (waveIdx + 1), W / 2, 260, 3, '#bcbcbc');
+    }
+    drawScoreSummary(300);
+    const t = '+' + runDust + ' STARDUST', tw = t.length * 12 - 3;
+    drawDustIcon(W / 2 - tw / 2 - 14, 387, 2);
+    drawText(t, W / 2, 380, 3, '#7cf8fc');
+    if (acceptT <= 0 && blink()) drawText('PRESS SPACE FOR HANGAR', W / 2, 440, 3, '#fcfcfc');
+  }
+  if (paused) {
+    dim(0.6);
+    drawText('PAUSED', W / 2, 260, 8, '#fcfcfc');
+    drawText('PRESS P OR ESC TO RESUME', W / 2, 320, 3, '#bcbcbc');
+    drawText('H  QUIT TO HANGAR (KEEPS STARDUST)', W / 2, 370, 2, '#3cbcfc');
+    drawText('R  RESET PROGRESS', W / 2, 394, 2, '#f83800');
+    if (resetAsk) drawResetPrompt(true);
+  }
+  drawDev();
+}
+
+function drawScoreSummary(y) {
+  drawText('SCORE ' + score, W / 2, y, 4, '#fcfcfc');
+  if (newBest) { if (blink()) drawText('NEW BEST!', W / 2, y + 34, 3, '#f8d878'); }
+  else drawText('BEST ' + best, W / 2, y + 34, 3, '#bcbcbc');
+}
+
+const blink = () => ((time * 2.5) | 0) % 2 === 0;
+function dim(a) { ctx.fillStyle = `rgba(0,0,0,${a})`; ctx.fillRect(0, 0, W, H); }
+
+// A boss hull: engine plumes behind, then the hull, battle scars, and blinking running lights.
+function drawHull(b) {
+  const H = b.def.hull, by = b.y + b.bob, dying = b.dying !== undefined;
+  for (const [ex, ey, ew] of H.engines) for (const sg of [-1, 1]) {
+    const x = Math.round(b.x + sg * ex * 4), y = Math.round(by + ey * 4);
+    if (dying && Math.random() < 0.5) continue;   // engines sputter as it dies
+    const L = (b.entering ? 26 : 14) + ((Math.random() * 10) | 0), w = ew * 4;
+    ctx.fillStyle = '#f83800'; ctx.fillRect(x - (w >> 1), y - L, w, L);
+    ctx.fillStyle = '#fca044'; ctx.fillRect(x - (w * 0.3 | 0), y - (L * 0.75 | 0), w * 0.6 | 0, L * 0.75 | 0);
+    ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - (w * 0.12 | 0) - 1, y - (L * 0.4 | 0), (w * 0.24 | 0) + 2, L * 0.4 | 0);
+  }
+  const hx = Math.round(b.x - H.hw * 4), hy = Math.round(by - H.top * 4);
+  ctx.drawImage(H.c, hx, hy);
+  // scorched craters where weapons were blown off
+  for (const sc of b.scars) {
+    const cx = Math.round(b.x + sc.ox), cy = Math.round(by + sc.oy);
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    for (let k = 0; k < 7; k++) {
+      const a = sc.seed + k * 2.4, r = 6 + (k * 7 + sc.seed) % 10;
+      ctx.fillRect(cx + Math.round(Math.cos(a) * r) - 8, cy + Math.round(Math.sin(a) * r * 0.7) - 6, 16, 12);
+    }
+    ctx.fillStyle = ((time * 10 + sc.seed) | 0) % 2 ? '#f83800' : '#fca044';
+    ctx.fillRect(cx - 2 + Math.round(Math.sin(sc.seed) * 6), cy - 2, 4, 4);
+    ctx.fillRect(cx + 4 - Math.round(Math.cos(sc.seed) * 8), cy + 3, 3, 3);
+  }
+  for (const [lx, ly] of H.lights) for (const sg of [-1, 1]) {
+    if (((time * 1.6 + lx * 0.07) | 0) % 2 || dying) continue;
+    const x = Math.round(b.x + sg * lx * 4), y = Math.round(by + ly * 4);
+    ctx.fillStyle = b.def.pal.F; ctx.fillRect(x - 4, y - 4, 8, 8);
+    ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - 2, y - 2, 4, 4);
+  }
+  if (dying && ((time * 14) | 0) % 3 === 0) {     // death throes: the hull strobes white
+    ctx.globalAlpha = 0.55; ctx.drawImage(H.white, hx, hy); ctx.globalAlpha = 1;
+  }
+}
+
+function drawWorld() {
+  for (const b of bosses) drawHull(b);
+  // lasers go under the ships
+  for (const e of enemies) {
+    if (!e.laser) continue;
+    const x = Math.round(e.x), y0 = Math.round(e.y + e.h / 2 - 4);
+    if (e.laser.phase === 'charge') {
+      if (((time * 30) | 0) % 2) { ctx.fillStyle = '#f83800'; ctx.fillRect(x - 1, y0, 2, H - y0); }
+      const s = Math.round((1 - e.laser.t) * 14) + 2;
+      ctx.fillStyle = '#fca044'; ctx.fillRect(x - s / 2 | 0, y0 - s / 2 | 0, s, s);
+    } else {
+      const w = Math.round(e.laser.half * 2 + Math.sin(time * 60) * (e.laser.half > 6 ? 3 : 1));
+      ctx.fillStyle = '#f83800'; ctx.fillRect(x - (w >> 1), y0, w, H - y0);
+      ctx.fillStyle = '#fca044'; ctx.fillRect(x - (w * 0.3 | 0), y0, w * 0.6 | 0, H - y0);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - 2, y0, 4, H - y0);
+    }
+  }
+
+  // sniper sight lines: red while tracking, flashing white once locked on
+  for (const e of enemies) {
+    if (e.type !== 'N' || e.mode !== 'aim' || e.aim === undefined) continue;
+    const locked = e.warn > 0;
+    if (locked && ((time * 20) | 0) % 2) continue;
+    ctx.fillStyle = locked ? '#fcfcfc' : 'rgba(248,56,0,0.6)';
+    for (let d = 14; d < 1000; d += 10)
+      ctx.fillRect(Math.round(e.x + Math.cos(e.aim) * d) - 1, Math.round(e.y + Math.sin(e.aim) * d) - 1, 2, 2);
+  }
+
+  // bosses: core first, then its parts on top
+  const order = enemies.filter(e => e.part === 'core').concat(enemies.filter(e => e.part !== 'core'));
+  for (const e of order) {
+    const warning = e.warn > 0 || (e.laser && e.laser.phase === 'charge') || (e.type === 'F' && e.fireT < 0.4);
+    let spr = e.spr.n;
+    if (e.flash > 0) spr = e.spr.w;
+    else if (e.spr.warn && warning && ((time * 14) | 0) % 2 === 0) spr = e.spr.warn;
+    if (e.type === 'P') ctx.globalAlpha = Math.max(0, e.alpha * (0.8 + 0.2 * Math.sin(time * 20)));
+    if (e.cross || e.rotate) {   // sprites face down; turn them to face their heading
+      ctx.save();
+      ctx.translate(Math.round(e.x), Math.round(e.y));
+      ctx.rotate(e.ang - Math.PI / 2);
+      ctx.drawImage(spr, -Math.round(spr.width / 2), -Math.round(spr.height / 2));
+      ctx.restore();
+    } else blit(spr, e.x, e.y);
+    ctx.globalAlpha = 1;
+    if (e.shield) {              // knight's energy shield
+      const x = Math.round(e.x - e.w / 2 - 4), y = Math.round(e.y - e.h / 2 - 4);
+      ctx.strokeStyle = ((time * 12) | 0) % 2 ? '#3cbcfc' : '#b8f8fc'; ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, e.w + 8, e.h + 8);
+      ctx.fillStyle = '#3cbcfc'; ctx.fillRect(x, y + e.h + 6, e.w + 8, 3);
+    }
+    if (e.boss && !e.boss.entering) {   // boss pieces show health bars
+      const core = e.part === 'core', bw = core ? 90 : Math.min(50, e.w);
+      const bx = Math.round(e.x - bw / 2), by = Math.round(e.y - e.h / 2 - (core ? 12 : 9));
+      ctx.fillStyle = '#000'; ctx.fillRect(bx - 1, by - 1, bw + 2, core ? 7 : 6);
+      ctx.fillStyle = '#3c3c50'; ctx.fillRect(bx, by, bw, core ? 5 : 4);
+      const f = Math.max(0, e.hp / e.maxHp);
+      ctx.fillStyle = core ? '#f8d878' : f > 0.5 ? '#58d854' : f > 0.25 ? '#fca044' : '#f83800';
+      ctx.fillRect(bx, by, Math.round(bw * f), core ? 5 : 4);
+    }
+    if (e.warn > 0 && ((time * 14) | 0) % 2 === 0) drawText('!', e.x, e.y - e.h / 2 - 26, 3, '#f83800');
+  }
+
+  for (const b of pBullets) {
+    const bx = Math.round(b.x), by = Math.round(b.y);
+    if (b.kind === 'twin') {
+      ctx.fillStyle = '#58d854'; ctx.fillRect(bx - 2, by - 5, 4, 10);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx - 1, by - 5, 2, 6);
+    } else if (b.kind === 'ricochet') {
+      ctx.fillStyle = '#940084'; ctx.fillRect(bx - 3, by - 3, 6, 6);
+      ctx.fillStyle = '#fc74b4'; ctx.fillRect(bx - 2, by - 2, 4, 4);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx - 1, by - 1, 2, 2);
+    } else if (b.kind === 'vulcan') {
+      ctx.fillStyle = '#fca044'; ctx.fillRect(bx - 1, by - 4, 3, 8);
+    } else if (b.kind === 'spread') {
+      ctx.fillStyle = '#3cbcfc'; ctx.fillRect(bx - 3, by - 3, 6, 6);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx - 1, by - 1, 2, 2);
+    } else if (b.kind === 'wave') {
+      ctx.fillStyle = '#0058f8'; ctx.fillRect(bx - 4, by - 4, 8, 8);
+      ctx.fillStyle = '#7cf8fc'; ctx.fillRect(bx - 3, by - 3, 6, 6);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx - 1, by - 1, 2, 2);
+    } else if (b.kind === 'flak') {
+      ctx.fillStyle = '#7c7c7c'; ctx.fillRect(bx - 4, by - 4, 8, 8);
+      ctx.fillStyle = ((time * 20) | 0) % 2 ? '#fca044' : '#fcfcfc'; ctx.fillRect(bx - 2, by - 2, 4, 4);
+    } else if (b.kind === 'shrap') {
+      ctx.fillStyle = '#bcbcbc'; ctx.fillRect(bx - 2, by - 2, 4, 4);
+    } else if (b.kind === 'rail') {
+      ctx.fillStyle = '#3cbcfc'; ctx.fillRect(bx - 3, by - 17, 6, 60);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx - 1, by - 17, 3, 60);
+    } else if (b.kind === 'lance') {
+      ctx.fillStyle = '#940084'; ctx.fillRect(bx - 4, by - 10, 8, 20);
+      ctx.fillStyle = '#d800cc'; ctx.fillRect(bx - 3, by - 10, 6, 20);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx - 1, by - 9, 2, 18);
+    } else if (b.kind === 'seeker') {
+      ctx.fillStyle = '#f83800'; ctx.fillRect(bx - 3, by - 3, 6, 6);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx - 1, by - 1, 3, 3);
+    } else {
+      ctx.fillStyle = '#f8d878'; ctx.fillRect(bx - 2, by - 5, 4, 10);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx - 1, by - 5, 2, 6);
+    }
+  }
+  // arc-coil lightning: jagged lines between the zapped ships
+  for (const a of arcs) {
+    ctx.fillStyle = a.t > 0.06 ? '#fcfcfc' : '#7cf8fc';
+    for (let k = 1; k < a.pts.length; k++) {
+      const p = a.pts[k - 1], q = a.pts[k], n = 8;
+      for (let j = 0; j < n; j++) {
+        const f = j / n, jit = j && j < n - 1 ? rand(-6, 6) : 0;
+        ctx.fillRect(Math.round(p.x + (q.x - p.x) * f + jit) - 1, Math.round(p.y + (q.y - p.y) * f + jit) - 1, 3, 3);
+        ctx.fillRect(Math.round(p.x + (q.x - p.x) * (f + 0.5 / n)) - 1, Math.round(p.y + (q.y - p.y) * (f + 0.5 / n)) - 1, 2, 2);
+      }
+    }
+  }
+  for (const b of eBullets) {
+    const x = Math.round(b.x), y = Math.round(b.y);
+    if (b.kind === 'bomb') {
+      ctx.fillStyle = '#5c4c2c'; ctx.fillRect(x - 5, y - 5, 10, 10);
+      ctx.fillStyle = b.fuse - b.t < 0.4 && ((time * 20) | 0) % 2 ? '#fcfcfc' : '#f83800'; ctx.fillRect(x - 2, y - 2, 4, 4);
+    } else if (b.kind === 'mine') {
+      if (b.life - b.t < 1.5 && ((time * 10) | 0) % 2) continue;
+      ctx.fillStyle = '#d800cc'; ctx.fillRect(x - 4, y - 4, 8, 8);
+      ctx.fillRect(x - 7, y - 1, 14, 2); ctx.fillRect(x - 1, y - 7, 2, 14);
+      ctx.fillStyle = '#fcb8fc'; ctx.fillRect(x - 1, y - 1, 2, 2);
+    } else if (b.kind === 'homing') {
+      ctx.fillStyle = '#fca044'; ctx.fillRect(x - 4, y - 4, 8, 8);
+      ctx.fillStyle = '#f83800'; ctx.fillRect(x - 2, y - 2, 4, 4);
+    } else if (b.kind === 'snipe') {
+      const l = Math.hypot(b.vx, b.vy);
+      ctx.fillStyle = '#f8d878';
+      for (let k = 0; k < 4; k++) ctx.fillRect(Math.round(x - b.vx / l * k * 5) - 2, Math.round(y - b.vy / l * k * 5) - 2, 4, 4);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - 1, y - 1, 3, 3);
+    } else if (b.kind === 'big') {        // heavy shells
+      ctx.fillStyle = '#d800cc'; ctx.fillRect(x - 5, y - 5, 10, 10);
+      ctx.fillStyle = '#fcb8fc'; ctx.fillRect(x - 2, y - 2, 4, 4);
+    } else if (b.kind === 'p') {   // phantom shots
+      ctx.fillStyle = '#7c7cfc'; ctx.fillRect(x - 3, y - 3, 6, 6);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - 1, y - 1, 2, 2);
+    } else {
+      ctx.fillStyle = '#f83800'; ctx.fillRect(x - 3, y - 3, 6, 6);
+      ctx.fillStyle = '#fce0a8'; ctx.fillRect(x - 1, y - 1, 2, 2);
+    }
+  }
+  for (const r of rockets) {
+    const on = ((time * 16) | 0) % 2 === 0;
+    const x = Math.round(r.x), y = Math.round(r.y);
+    ctx.fillStyle = on ? '#f83800' : '#fca044';
+    ctx.fillRect(x - 5, y - 3, 10, 6);
+    ctx.fillRect(x - 3, y - 5, 6, 10);
+    ctx.fillStyle = on ? '#fcfcfc' : '#f8d878';
+    ctx.fillRect(x - 2, y - 2, 4, 4);
+  }
+
+  // stardust gems: bob gently, twinkle, and blink during their last 2.5 seconds
+  for (const d of dust) {
+    if (GEM_LIFE - d.t < 2.5 && ((time * 10) | 0) % 2) continue;
+    const y = d.y + Math.sin(time * 4 + d.ph) * 2;
+    const tw = ((time * 6 + d.ph) | 0) % 4 === 0 ? '#fcfcfc' : null;
+    if (d.val > 1) drawDustIcon(d.x, y, 3, tw || '#fcb8fc', '#d800cc');
+    else drawDustIcon(d.x, y, 2, tw || '#b8f8fc');
+  }
+
+  // pickups: a pulsing halo, bobbing; blink in their last 3 seconds
+  for (const p of pickups) {
+    if (PICKUP_LIFE - p.t < 3 && ((time * 10) | 0) % 2) continue;
+    const y = p.y + Math.sin(time * 4 + p.ph) * 3, pulse = 0.25 + 0.2 * Math.sin(time * 8 + p.ph);
+    ctx.fillStyle = p.kind === 'heart' ? `rgba(248,56,0,${pulse})` : `rgba(252,160,68,${pulse})`;
+    ctx.fillRect(Math.round(p.x) - 16, Math.round(y) - 16, 32, 32);
+    ctx.strokeStyle = ((time * 6) | 0) % 2 ? '#fcfcfc' : (p.kind === 'heart' ? '#fc74b4' : '#f8d878');
+    ctx.lineWidth = 2; ctx.strokeRect(Math.round(p.x) - 15, Math.round(y) - 15, 30, 30);
+    blit(p.kind === 'heart' ? SPR.heart : SPR.bomb, p.x, y);
+  }
+
+  // bomb shockwave: chunky pixel rings racing outward
+  if (bombFx) {
+    const { x, y, r } = bombFx;
+    for (const [rr, sz, col] of [[r, 8, '#fca044'], [r - 10, 6, '#fcfcfc'], [r * 0.82, 4, '#f83800'], [r * 0.6, 3, '#f8d878']]) {
+      if (rr <= 0) continue;
+      ctx.fillStyle = col;
+      const n = Math.max(16, rr * 0.3 | 0);
+      for (let k = 0; k < n; k++) {
+        const a = k / n * Math.PI * 2;
+        ctx.fillRect(Math.round(x + Math.cos(a) * rr) - (sz >> 1), Math.round(y + Math.sin(a) * rr) - (sz >> 1), sz, sz);
+      }
+    }
+  }
+
+  if (player && !player.dead) {
+    const hide = player.inv > 0 && ((player.inv * 16) | 0) % 2 === 0;
+    if (!hide) {
+      blit(shipSpr(), player.x, player.y);
+      // engine flames
+      const fl = 3 + ((Math.random() * 5) | 0);
+      const by = Math.round(player.y + shipSpr().height / 2);
+      ctx.fillStyle = Math.random() < 0.5 ? '#fca044' : '#f8d878';
+      ctx.fillRect(Math.round(player.x) - 5, by, 3, fl);
+      ctx.fillRect(Math.round(player.x) + 2, by, 3, fl);
+    }
+  }
+}
+
+// Big boss health bar under the score, with a pip per destructible part
+function drawBossBar() {
+  const b = bosses.find(b => b.dying === undefined);
+  if (!b) return;
+  const c = b.core, bw = 360, bx = W / 2 - bw / 2, by = 44;
+  drawText(b.def.name, W / 2, by, 2, '#f83800');
+  ctx.fillStyle = '#000'; ctx.fillRect(bx - 2, by + 14, bw + 4, 12);
+  ctx.fillStyle = '#3c3c50'; ctx.fillRect(bx, by + 16, bw, 8);
+  ctx.fillStyle = '#f8d878'; ctx.fillRect(bx, by + 16, Math.round(bw * Math.max(0, c.hp / c.maxHp)), 8);
+  b.parts.forEach((p, i) => {
+    const px = W / 2 - b.parts.length * 8 + i * 16;
+    ctx.fillStyle = p.alive ? '#58d854' : '#3c3c50'; ctx.fillRect(px + 2, by + 30, 10, 6);
+  });
+}
+function drawHUD() {
+  // hearts (top-left)
+  for (let i = 0; i < player.maxLives; i++)
+    ctx.drawImage(i < player.lives ? SPR.heart : SPR.heartOff, 12 + i * 26, 12);
+  // stardust collected this run (under the hearts)
+  drawDustIcon(20, 50, 2);
+  drawText(runDust, 32, 43, 3, dustPulse > 0 ? '#fcfcfc' : '#7cf8fc', 'left');
+  // bombs (under the stardust)
+  for (let i = 0; i < Math.max(BOMB_MAX, player.bombs); i++)
+    ctx.drawImage(i < player.bombs ? SPR.bombHud : SPR.bombOff, 12 + i * 20, 66);
+  // score (top-center)
+  drawText(String(score).padStart(6, '0'), W / 2, 14, 3, '#f8d878');
+  // wave (top-right)
+  drawText('WAVE ' + (waveIdx + 1) + '/' + MAX_WAVES, W - 12, 14, 3, '#fcfcfc', 'right');
+  drawBossBar();
+  drawAudioIcons();
+}
+
+function drawAudioIcons() {
+  const items = [
+    { spr: SPR.note, on: musicOn, key: 'M', x: W - 62 },
+    { spr: SPR.speaker, on: sfxOn, key: 'N', x: W - 28 },
+  ];
+  const y = H - 40;
+  const af = save.autoFire;
+  drawText('AUTO', W - 110, y + 2, 2, af ? '#58d854' : '#5c5c7c');
+  drawText('F', W - 110, y + 20, 2, af ? '#bcbcbc' : '#5c5c7c');
+  for (const it of items) {
+    ctx.globalAlpha = it.on ? 1 : 0.45;
+    ctx.drawImage(it.spr, it.x, y);
+    ctx.globalAlpha = 1;
+    if (!it.on) {
+      ctx.fillStyle = '#f83800';
+      for (let i = 0; i < 8; i++) {
+        ctx.fillRect(it.x - 1 + i * 2, y - 1 + i * 2, 2, 2);
+        ctx.fillRect(it.x + 13 - i * 2, y - 1 + i * 2, 2, 2);
+      }
+    }
+    drawText(it.key, it.x + 7, y + 20, 2, it.on ? '#bcbcbc' : '#f83800');
+  }
+}
+
+function drawTitle() {
+  drawText('STAR', W / 2, 90, 9, '#3cbcfc');
+  drawText('SENTINEL', W / 2, 150, 7, '#fcfcfc');
+
+  blit(shipSpr(), W / 2, 255 + Math.round(Math.sin(time * 3) * 4));
+
+  blit(SPR.scout, W / 2 - 90, 330);
+  drawText('SCOUT', W / 2 - 90, 352, 2, '#58d854');
+  drawText('100 PTS', W / 2 - 90, 366, 2, '#bcbcbc');
+  blit(SPR.gun, W / 2 + 90, 330);
+  drawText('GUNSHIP', W / 2 + 90, 352, 2, '#d800cc');
+  drawText('200 PTS', W / 2 + 90, 366, 2, '#bcbcbc');
+
+  const lines = [
+    ['MOVE', 'WASD / ARROWS'],
+    ['FIRE', 'SPACE'],
+    ['PAUSE', 'P / ESC'],
+    ['MUSIC / SFX', 'M / N'],
+    ['BOMB', 'C / V'],
+    ['AUTO FIRE', 'F'],
+    ['HANGAR', 'H'],
+    ['DEV MODE', '`'],
+  ];
+  lines.forEach(([a, b], i) => {
+    drawText(a, W / 2 - 12, 390 + i * 18, 2, '#f8d878', 'right');
+    drawText(b, W / 2 + 12, 390 + i * 18, 2, '#fcfcfc', 'left');
+  });
+
+  if (blink()) drawText('PRESS SPACE TO START', W / 2, 530, 3, '#fcfcfc');
+  let foot = 'STARDUST ' + save.dust;
+  if (best > 0) foot = 'BEST ' + best + '    ' + foot;
+  drawText(foot, W / 2, 575, 2, '#f8d878');
+  drawAudioIcons();
+}
+
+// clickable region for the mouse; rebuilt every frame the hangar is drawn
+function btn(x, y, w, h, fn) { hits.push({ x, y, w, h, fn }); }
+const textW = (t, sc) => String(t).length * 4 * sc - sc;
+function costText(cost, rx, y, sc = 2) {   // right-aligned stardust price with gem icon
+  const t = String(cost);
+  drawText(t, rx, y, sc, save.dust >= cost ? '#7cf8fc' : '#f83800', 'right');
+  drawDustIcon(rx - textW(t, sc) - 12, y + (sc === 2 ? 5 : 7), 2);
+}
+function pips(x, y, lv, max, on, pw = 7, ph = 5) {
+  for (let k = 0; k < max; k++) {
+    ctx.fillStyle = k < lv ? on : '#2c2c44';
+    ctx.fillRect(x + k * (pw + 2), y, pw, ph);
+  }
+}
+function statBar(label, x, y, val, max, cur, txt) {
+  drawText(label, x, y, 2, '#bcbcbc', 'left');
+  const bx = x + 70, bw = 150;
+  ctx.fillStyle = '#2c2c44'; ctx.fillRect(bx, y, bw, 10);
+  ctx.fillStyle = val > cur ? '#58d854' : '#3cbcfc'; ctx.fillRect(bx, y, Math.round(bw * val / max), 10);
+  ctx.fillStyle = '#fcfcfc'; ctx.fillRect(bx + Math.round(bw * cur / max) - 1, y - 2, 2, 14);   // current ship marker
+  drawText(txt, bx + bw + 10, y, 2, '#fcfcfc', 'left');
+}
+
+function drawShop() {
+  hits = [];
+  drawText('HANGAR', W / 2, 18, 5, '#3cbcfc');
+  const bank = String(save.dust);
+  drawDustIcon(52, 63, 2);
+  drawText(bank, 64, 56, 3, '#7cf8fc', 'left');
+  drawText('STARDUST', 64 + textW(bank, 3) + 10, 61, 2, '#5c8c9c', 'left');
+
+  // launch button (top right)
+  box(770, 48, 150, 34, '#0c2c14', '#58d854');
+  drawText('LAUNCH', 845, 58, 3, blink() ? '#58d854' : '#a8f8a8');
+  btn(770, 48, 150, 34, () => resetGame());
+
+  // tabs
+  TABS.forEach((t, i) => {
+    const x = W / 2 - 255 + i * 170, sel = i === shopTab;
+    box(x, 94, 160, 30, sel ? '#1a1838' : '#0c0a1c', sel ? '#f8d878' : '#3c3c64');
+    drawText(t, x + 80, 104, 2, sel ? '#f8d878' : '#7c7c9c');
+    btn(x, 94, 160, 30, () => setTab(i));
+  });
+
+  if (shopTab === 0) drawShipsTab();
+  else if (shopTab === 1) drawWeaponsTab();
+  else drawHistoryTab();
+
+  if (shopMsgT > 0 && shopMsg) drawText(shopMsg.text, W / 2, 586, 3, shopMsg.col);
+  const hint = shopTab === 2 ? 'LEFT/RIGHT SELECT RUN' : 'ARROWS MOVE  SPACE BUY/SELECT';
+  drawText(hint + '  TAB/Q/E TABS  L LAUNCH  R RESET  ESC TITLE', W / 2, 618, 2, '#7c7c9c');
+  if (resetAsk) drawResetPrompt(false);
+}
+
+function drawShipsTab() {
+  SHIPS.forEach((s, i) => {
+    const x = 40 + (i % 5) * 108, y = 140 + (i / 5 | 0) * 138, sel = i === shipSel;
+    const flying = save.ship === i, owned = save.owned[i];
+    const fl = flashKey === 'ship' + i && shopFlashT > 0;
+    box(x, y, 100, 128, fl ? '#1c4c2c' : sel ? '#1a1838' : '#0c0a1c',
+        sel ? '#f8d878' : flying ? '#58d854' : '#3c3c64');
+    blit(owned ? SPR.ships[i] : SPR.shipsDim[i], x + 50, y + 46 + (flying ? Math.round(Math.sin(time * 3) * 2) : 0));
+    drawText(s.name, x + 50, y + 84, 2, owned ? '#fcfcfc' : '#7c7c9c');
+    if (flying) drawText('FLYING', x + 50, y + 104, 2, '#58d854');
+    else if (owned) drawText('OWNED', x + 50, y + 104, 2, '#3cbcfc');
+    else costText(s.cost, x + 50 + (textW(s.cost, 2) + 10) / 2, y + 104);
+    btn(x, y, 100, 128, () => shipAction(i));
+  });
+  drawText('SHIPS SET YOUR HULL, SPEED AND GEM MAGNET.', 306, 430, 2, '#bcbcbc');
+  drawText('WEAPONS, UPGRADES AND SLOTS ARE SHARED', 306, 452, 2, '#7c7c9c');
+  drawText('BY EVERY SHIP YOU OWN.', 306, 470, 2, '#7c7c9c');
+
+  // detail panel
+  const s = SHIPS[shipSel], cur = curShip(), PX = 600;
+  box(PX, 140, 320, 400, '#0c0a1c', '#3c3c64');
+  drawText(s.name, PX + 160, 156, 3, '#f8d878');
+  drawText('MODEL ' + (shipSel + 1) + '/' + SHIPS.length, PX + 160, 182, 2, '#7c7c9c');
+  const spr = save.owned[shipSel] ? SPR.ships[shipSel] : SPR.shipsDim[shipSel];
+  ctx.drawImage(spr, Math.round(PX + 160 - spr.width), Math.round(250 - spr.height + Math.sin(time * 3) * 3),
+                spr.width * 2, spr.height * 2);
+  drawText('HULL', PX + 20, 324, 2, '#bcbcbc', 'left');
+  for (let k = 0; k < s.hull; k++) ctx.drawImage(SPR.heart, PX + 90 + k * 24, 320);
+  drawText((s.hull - cur.hull >= 0 ? '+' : '') + (s.hull - cur.hull), PX + 300, 340, 2,
+           s.hull > cur.hull ? '#58d854' : s.hull < cur.hull ? '#f83800' : '#5c5c7c', 'right');
+  statBar('SPEED', PX + 20, 360, s.speed, SHIP_MAX.speed, cur.speed, s.speed);
+  statBar('MAGNET', PX + 20, 390, s.magnet, SHIP_MAX.magnet, cur.magnet, s.magnet);
+  drawText('WHITE TICK = YOUR CURRENT SHIP', PX + 160, 420, 2, '#5c5c7c');
+  if (save.ship === shipSel) drawText('YOU ARE FLYING THIS SHIP', PX + 160, 470, 2, '#58d854');
+  else if (save.owned[shipSel]) drawText('SPACE TO FLY THIS SHIP', PX + 160, 470, 2, '#3cbcfc');
+  else {
+    drawText('PRICE', PX + 110, 462, 3, '#bcbcbc', 'right');
+    costText(s.cost, PX + 250, 462, 3);
+    drawText('SPACE TO BUY', PX + 160, 500, 2, '#7c7c9c');
+  }
+}
+
+function drawWeaponsTab() {
+  // ---- the three slots ----
+  for (let k = 0; k < 3; k++) {
+    const x = 40 + k * 182, y = 132, sel = wRow === 0 && wCol === k, open = save.slotOpen[k];
+    const fl = flashKey === 'slot' + k && shopFlashT > 0, act = activeSlot === k && open;
+    box(x, y, 172, 56, fl ? '#1c4c2c' : sel ? '#1a1838' : '#0c0a1c', sel ? '#f8d878' : act ? '#7cf8fc' : '#3c3c64');
+    drawText(SLOT_NAMES[k] + ' SLOT', x + 10, y + 9, 2, act ? '#7cf8fc' : '#7c7c9c', 'left');
+    if (act && blink()) drawText('<', x + 160, y + 9, 2, '#7cf8fc', 'right');
+    if (!open) {
+      ctx.drawImage(SPR.lock, x + 12, y + 29);
+      drawText('LOCKED', x + 30, y + 31, 2, '#7c7c9c', 'left');
+      costText(slotCost(), x + 162, y + 31);
+    } else {
+      const id = save.slots[k];
+      drawText(id ? WMAP[id].name : 'EMPTY', x + 10, y + 31, 2, id ? WMAP[id].col : '#5c5c7c', 'left');
+    }
+    btn(x, y, 172, 56, () => slotAction(k));
+  }
+
+  // ---- weapon list ----
+  const C0 = 236, C1 = 342, C2 = 462, RW = 540;
+  drawText('FIRE RATE', C1 + 4, 196, 2, '#5c5c7c', 'left');
+  drawText('POWER', C2 + 4, 196, 2, '#5c5c7c', 'left');
+  WEAPONS.forEach((w, i) => {
+    const r = i + 1, y = 208 + i * 33, st = save.weapons[w.id], rowSel = wRow === r;
+    box(40, y, RW, 30, rowSel ? '#1a1838' : '#0c0a1c', '#2c2c48');
+    ctx.fillStyle = st.own ? w.col : '#3c3c50'; ctx.fillRect(50, y + 10, 10, 10);
+    drawText(w.name, 68, y + 10, 2, st.own ? '#fcfcfc' : '#7c7c9c', 'left');
+    const tags = [0, 1, 2].filter(k => save.slotOpen[k] && save.slots[k] === w.id).map(k => SLOT_NAMES[k][0]).join('');
+    if (tags) drawText(tags, C0 - 10, y + 10, 2, '#7cf8fc', 'right');
+    const inActive = save.slots[activeSlot] === w.id;
+    const cell = (c, x, cw, draw) => {
+      const sel = rowSel && wCol === c, fl = flashKey === 'w' + r + 'c' + c && shopFlashT > 0;
+      if (sel || fl) box(x, y + 2, cw, 26, fl ? '#1c4c2c' : '#262450', sel ? '#f8d878' : '#262450');
+      draw();
+      btn(x, y, cw, 30, () => weaponAction(r, c));
+    };
+    cell(0, C0, 100, () => {
+      if (!st.own) costText(w.cost, C0 + 90, y + 10);
+      else if (inActive) drawText(activeSlot === 1 ? 'EQUIPPED' : 'REMOVE', C0 + 50, y + 10, 2, '#7cf8fc');
+      else drawText('EQUIP', C0 + 50, y + 10, 2, '#58d854');
+    });
+    [[1, C1, 'rate', '#fca044'], [2, C2, 'pow', '#f83800']].forEach(([c, x, key, col]) => cell(c, x, 114, () => {
+      if (!st.own) { pips(x + 8, y + 12, 0, UP_MAX, col, 8, 5); return; }
+      pips(x + 8, y + 6, st[key], UP_MAX, col, 8, 5);
+      if (st[key] >= UP_MAX) drawText('MAX', x + 57, y + 15, 2, '#f8d878');
+      else costText(upCost(w.id, st[key]), x + 106, y + 15);
+    }));
+  });
+
+  // ---- detail panel ----
+  const PX = 600;
+  box(PX, 132, 320, 436, '#0c0a1c', '#3c3c64');
+  if (wRow === 0) {
+    const k = wCol, open = save.slotOpen[k], id = save.slots[k];
+    drawText(SLOT_NAMES[k] + ' SLOT', PX + 160, 150, 3, '#f8d878');
+    blit(shipSpr(), PX + 160, 230);
+    const sw = shipSpr().width;
+    ctx.fillStyle = '#7cf8fc';
+    ctx.fillRect(Math.round(PX + 160 + (k - 1) * sw * 0.36) - 3, 230 - shipSpr().height / 2 - 14 + (k === 1 ? 0 : 10), 6, 6);
+    if (!open) {
+      drawText('LOCKED', PX + 160, 290, 3, '#7c7c9c');
+      drawText('UNLOCK IT TO CARRY', PX + 160, 330, 2, '#bcbcbc');
+      drawText('A SECOND WEAPON.', PX + 160, 350, 2, '#bcbcbc');
+      drawText('PRICE', PX + 110, 400, 3, '#bcbcbc', 'right');
+      costText(slotCost(), PX + 250, 400, 3);
+      drawText('SPACE TO UNLOCK', PX + 160, 440, 2, '#7c7c9c');
+    } else {
+      drawText(id ? WMAP[id].name : 'EMPTY', PX + 160, 290, 3, id ? WMAP[id].col : '#5c5c7c');
+      drawText('SPACE, THEN PICK A WEAPON', PX + 160, 340, 2, '#bcbcbc');
+      drawText('FROM THE LIST TO EQUIP IT', PX + 160, 360, 2, '#bcbcbc');
+      drawText('HERE.', PX + 160, 380, 2, '#bcbcbc');
+      if (k === 1) drawText('THE MIDDLE SLOT IS NEVER EMPTY.', PX + 160, 420, 2, '#7c7c9c');
+    }
+    return;
+  }
+  const w = WEAPONS[wRow - 1], st = save.weapons[w.id];
+  drawText(w.name, PX + 160, 150, 3, w.col);
+  w.desc.forEach((t, i) => drawText(t, PX + 160, 186 + i * 18, 2, '#bcbcbc'));
+  const dmg = v => v.toFixed(1), rate = v => (1 / v).toFixed(1) + '/S';
+  const line = (label, val, next, y, on) => {
+    drawText(label, PX + 20, y, 2, '#7c7c9c', 'left');
+    drawText(val, PX + 150, y, 2, '#fcfcfc', 'left');
+    if (next !== null) drawText('> ' + next, PX + 220, y, 2, on ? '#58d854' : '#5c5c7c', 'left');
+  };
+  const rNext = st.rate < UP_MAX ? rate(wCd(w.id, st.rate + 1)) : null;
+  const pNext = st.pow < UP_MAX ? dmg(wDmg(w.id, st.pow + 1)) : null;
+  line('DAMAGE', dmg(wDmg(w.id)), pNext, 268, wCol === 2);
+  line('FIRE RATE', rate(wCd(w.id)), rNext, 292, wCol === 1);
+  line('POWER LV', st.pow + '/' + UP_MAX, null, 326);
+  line('RATE LV', st.rate + '/' + UP_MAX, null, 350);
+  const where = [0, 1, 2].filter(k => save.slotOpen[k] && save.slots[k] === w.id).map(k => SLOT_NAMES[k]);
+  drawText(where.length ? 'EQUIPPED: ' + where.join(', ') : st.own ? 'NOT EQUIPPED' : 'NOT OWNED',
+           PX + 160, 392, 2, where.length ? '#7cf8fc' : '#7c7c9c');
+  const inSlot = save.slots[activeSlot] === w.id ? activeSlot : -1;
+  let act;
+  if (wCol === 0) act = !st.own ? 'SPACE TO BUY'
+    : inSlot === activeSlot ? (activeSlot === 1 ? 'IN THE MIDDLE SLOT' : 'SPACE TO REMOVE')
+    : 'SPACE TO EQUIP IN ' + SLOT_NAMES[activeSlot] + ' SLOT';
+  else if (!st.own) act = 'BUY THIS WEAPON FIRST';
+  else act = (st[wCol === 1 ? 'rate' : 'pow'] >= UP_MAX ? 'MAXED' : 'SPACE TO UPGRADE ' + (wCol === 1 ? 'FIRE RATE' : 'POWER'));
+  drawText(act, PX + 160, 420, 2, '#f8d878');
+  if (!st.own) { drawText('PRICE', PX + 110, 470, 3, '#bcbcbc', 'right'); costText(w.cost, PX + 250, 470, 3); }
+  else drawText('PICK A SLOT ABOVE TO CHANGE', PX + 160, 520, 2, '#5c5c7c');
+  if (st.own) drawText('WHERE WEAPONS GO', PX + 160, 538, 2, '#5c5c7c');
+}
+
+function drawHistoryTab() {
+  const PX = W / 2 - 190, PY = 140, PW = 380, PH = 420;
+  box(PX, PY, PW, PH, '#0c0a1c', '#3c3c64');
+  drawText('RUN HISTORY', PX + PW / 2, PY + 14, 3, '#fcfcfc');
+  const runs = save.runs;
+  if (!runs.length) { drawText('NO RUNS YET', PX + PW / 2, PY + 180, 3, '#5c5c7c'); return; }
+  const maxS = Math.max(1, ...runs.map(r => r.s));
+  const base = PY + 270, top = PY + 80, chH = base - top;
+  const slot = 34, cx0 = PX + 20, cw = slot * 10;
+  ctx.fillStyle = '#2c6c3c';
+  for (let x = cx0; x < cx0 + cw; x += 8) ctx.fillRect(x, top, 4, 2);
+  drawText('BEST ' + maxS, cx0 + cw, top - 16, 2, '#58d854', 'right');
+  ctx.fillStyle = '#3c3c64'; ctx.fillRect(cx0, base, cw, 2);
+  for (let k = 0; k < 10; k++) {
+    const idx = histStart + k;
+    if (idx >= runs.length) break;
+    const r = runs[idx], sel = idx === histSel;
+    const bh = Math.max(2, Math.round(r.s / maxS * chH));
+    const bx = cx0 + k * slot + 6;
+    ctx.fillStyle = sel ? '#f8d878' : r.s === maxS ? '#58d854' : '#5c5ca4';
+    ctx.fillRect(bx, base - bh, 22, bh);
+    ctx.fillStyle = sel ? '#fcfcfc' : 'rgba(255,255,255,0.3)';
+    ctx.fillRect(bx, base - bh, 22, 2);
+    drawText(r.n, bx + 11, base + 8, 2, sel ? '#f8d878' : '#7c7c9c', 'center', false);
+    btn(bx - 4, top, 30, base - top + 20, () => { histSel = idx; play('select'); });
+  }
+  if (histStart > 0) drawText('<', PX + 10, base - 30, 2, '#bcbcbc');
+  if (histStart + 10 < runs.length) drawText('>', PX + PW - 10, base - 30, 2, '#bcbcbc');
+  const r = runs[histSel], prev = runs[histSel - 1];
+  if (!r) return;
+  const cx = PX + PW / 2;
+  drawText('RUN ' + r.n + '  WAVE ' + r.w + '  ' + SHIPS[r.sh || 0].name, cx, base + 30, 2, '#bcbcbc');
+  drawText('SCORE ' + r.s, cx, base + 48, 3, '#f8d878');
+  drawText('STARDUST +' + r.d, cx, base + 72, 2, '#7cf8fc');
+  if (prev) {
+    const d = r.s - prev.s;
+    drawText((d >= 0 ? '+' : '-') + Math.abs(d) + ' VS PREVIOUS RUN', cx, base + 92, 2, d >= 0 ? '#58d854' : '#f83800');
+  }
+  drawText('TOTAL RUNS ' + save.runCount, cx, base + 114, 2, '#5c5c7c');
+}
+
+function drawResetPrompt(midRun) {
+  dim(0.75);
+  box(W / 2 - 270, 200, 540, midRun ? 230 : 210, '#1a0410', '#f83800');
+  drawText('RESET ALL PROGRESS?', W / 2, 230, 4, '#f83800');
+  drawText('THIS ERASES YOUR STARDUST, SHIPS, UPGRADES,', W / 2, 286, 2, '#bcbcbc');
+  drawText('RUN HISTORY AND BEST SCORE.', W / 2, 306, 2, '#bcbcbc');
+  if (midRun) drawText('YOUR CURRENT RUN ENDS AND YOU RETURN TO THE TITLE.', W / 2, 330, 2, '#fca044');
+  drawText('Y RESET      N CANCEL', W / 2, midRun ? 380 : 360, 3, '#fcfcfc');
+}
+
+function resetProgress() {
+  save = { ...freshSave(), autoFire: save.autoFire };   // keep the auto-fire preference
+  best = 0; newBest = false;
+  resetAsk = false;
+  play('deny');
+}
+// Reset from the pause menu: throw away the current run and go back to the title.
+function resetFromPause() {
+  resetProgress();
+  paused = false;
+  stopMusic();
+  state = 'title';
+  enemies = []; groups = []; bosses = []; pBullets = []; eBullets = []; rockets = []; particles = []; popups = []; dust = []; arcs = [];
+  pickups = []; bombFx = null;
+}
+
+// ============================================================
+//  DEV / CHEAT MODE  (` cycles: off -> on with panel -> on, panel hidden -> off)
+// ============================================================
+const dev = { on: false, panel: true, god: false, hitbox: false, speed: 1, msg: '', msgT: 0, pick: 0 };
+// spawnable list for the dev panel: the 20 enemy types, then the 4 bosses
+const DEV_SPAWNS = ETYPE_KEYS.map(k => ({ name: ETYPES[k].name, k })).concat(BOSSES.map((b, i) => ({ name: b.name, boss: i })));
+const DEV_SPEEDS = [0.25, 0.5, 1, 2, 4];
+const inRun = () => player && !player.dead && (state === 'intro' || state === 'play' || state === 'cleared');
+function devSay(t) { dev.msg = t; dev.msgT = 1.4; play('select'); }
+function devNeedsRun() {
+  if (!inRun()) { devSay('ONLY DURING A RUN'); return false; }
+  if (state === 'intro') beginWave();          // spawned ships only move once the wave has begun
+  return true;
+}
+function devKey(c) {
+  switch (c) {
+    case 'Digit1': dev.god = !dev.god; devSay('GOD MODE ' + (dev.god ? 'ON' : 'OFF')); return true;
+    case 'Digit2': save.dust += 10000; devSay('+10000 STARDUST'); return true;
+    case 'Digit3':
+      save.owned = SHIPS.map(() => true);
+      for (const id in save.weapons) save.weapons[id].own = true;
+      save.slotOpen = [true, true, true];
+      devSay('ALL SHIPS, WEAPONS AND SLOTS UNLOCKED'); return true;
+    case 'Digit4':
+      for (const id in save.weapons) Object.assign(save.weapons[id], { own: true, rate: UP_MAX, pow: UP_MAX });
+      devSay('ALL WEAPONS MAXED'); return true;
+    case 'Digit5':
+      if (!devNeedsRun()) return true;
+      for (const e of enemies.slice()) killEnemy(e);
+      devSay('ENEMIES DESTROYED'); return true;
+    case 'Digit6':
+      if (!inRun()) { devSay('ONLY DURING A RUN'); return true; }
+      devClear();
+      if (waveIdx >= MAX_WAVES - 1) { endRun(true); devSay('RUN WON'); return true; }
+      waveIdx++; startWaveIntro();
+      devSay('SKIPPED TO WAVE ' + (waveIdx + 1)); return true;
+    case 'Digit7': case 'Digit8':
+      if (!devNeedsRun()) return true;
+      spawnSide(sideSpec(waveIdx, c === 'Digit8'));
+      devSay(c === 'Digit8' ? 'LOOPING SQUAD INCOMING' : 'STRAIGHT SQUAD INCOMING'); return true;
+    case 'Digit9': {
+      if (!inRun()) { devSay('ONLY DURING A RUN'); return true; }
+      const next = [4, 9, 14, 19].find(m => m > waveIdx) ?? MAX_WAVES - 1;   // waves 5/10/15/20
+      devClear();
+      waveIdx = next; startWaveIntro();
+      devSay('JUMPED TO BOSS WAVE ' + (waveIdx + 1)); return true;
+    }
+    case 'BracketLeft': case 'BracketRight':
+      dev.pick = (dev.pick + (c === 'BracketRight' ? 1 : -1) + DEV_SPAWNS.length) % DEV_SPAWNS.length;
+      devSay('PICKED ' + DEV_SPAWNS[dev.pick].name); return true;
+    case 'KeyU': {
+      if (!devNeedsRun()) return true;
+      const p = DEV_SPAWNS[dev.pick];
+      if (p.boss !== undefined) spawnBoss(p.boss);
+      else if (ETYPES[p.k].heavy) spawnGroup({ form: 'solo', types: p.k, x: W / 2, hoverY: 130, hover: 12, sway: 140, swayF: 0.45 });
+      else spawnGroup({ form: 'v3', types: p.k.repeat(3), x: rand(250, 710), hoverY: rand(140, 220), hover: 5 });
+      devSay(p.name + ' SPAWNED'); return true;
+    }
+    case 'Digit0': dev.hitbox = !dev.hitbox; devSay('HITBOXES ' + (dev.hitbox ? 'ON' : 'OFF')); return true;
+    case 'KeyJ':
+      if (!inRun()) { devSay('ONLY DURING A RUN'); return true; }
+      for (let k = 0; k < 6; k++) {
+        const a = Math.random() * Math.PI * 2, r = rand(120, 220);
+        spawnDust(Math.min(W - 30, Math.max(30, player.x + Math.cos(a) * r)),
+                  Math.min(H - 30, Math.max(30, player.y + Math.sin(a) * r)), 7);
+      }
+      devSay('GEMS DROPPED'); return true;
+    case 'Minus': case 'Equal': {
+      const i = DEV_SPEEDS.indexOf(dev.speed) + (c === 'Equal' ? 1 : -1);
+      dev.speed = DEV_SPEEDS[Math.max(0, Math.min(DEV_SPEEDS.length - 1, i))];
+      devSay('GAME SPEED ' + dev.speed + 'X'); return true;
+    }
+  }
+  return false;
+}
+function devClear() {      // wipe the current wave without rewards
+  for (const e of enemies.slice()) removeEnemy(e);
+  groups = []; bosses = []; eBullets = []; rockets = []; bombFx = null;
+}
+function cycleDev() {
+  if (!dev.on) { dev.on = true; dev.panel = true; devSay('DEV MODE ON'); }
+  else if (dev.panel) dev.panel = false;
+  else { dev.on = false; dev.god = false; dev.hitbox = false; dev.speed = 1; devSay('DEV MODE OFF'); }
+}
+function drawDevHitboxes() {
+  ctx.strokeStyle = '#f83800'; ctx.lineWidth = 1;
+  const rect = (x, y, w, h) => ctx.strokeRect(Math.round(x - w / 2) + 0.5, Math.round(y - h / 2) + 0.5, w, h);
+  for (const e of enemies) rect(e.x, e.y, e.w, e.h);
+  ctx.strokeStyle = '#f8d878';
+  for (const b of pBullets) rect(b.x, b.y, b.w, b.h);
+  ctx.strokeStyle = '#fc74b4';
+  for (const b of eBullets) { const s = EB_SIZE[b.kind] || 6; rect(b.x, b.y, s, s); }
+  if (player && !player.dead) {
+    ctx.strokeStyle = '#58d854'; rect(player.x, player.y, PW, PH);
+    ctx.strokeStyle = '#3cbcfc';
+    ctx.beginPath(); ctx.arc(player.x, player.y, GEM_GRAB, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.arc(player.x, player.y, curShip().magnet, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+function drawDev() {
+  if (dev.msgT > 0) drawText(dev.msg, W / 2, 96, 2, '#fc74b4');
+  if (!dev.on) return;
+  if (!dev.panel) { drawText('DEV', 8, H - 18, 2, '#fc74b4', 'left'); return; }
+  const on = v => v ? 'ON' : 'OFF';
+  const rows = [
+    ['1', 'GOD MODE: ' + on(dev.god)], ['2', '+10000 STARDUST'], ['3', 'UNLOCK EVERYTHING'],
+    ['4', 'MAX ALL WEAPONS'], ['5', 'KILL ALL ENEMIES'], ['6', 'SKIP TO NEXT WAVE'],
+    ['7', 'SIDE SQUAD: STRAIGHT'], ['8', 'SIDE SQUAD: LOOPING'], ['9', 'JUMP TO NEXT BOSS'],
+    ['[ ]', 'PICK: ' + DEV_SPAWNS[dev.pick].name], ['U', 'SPAWN PICKED'],
+    ['0', 'HITBOXES: ' + on(dev.hitbox)], ['J', 'DROP GEMS NEARBY'], ['-/=', 'SPEED: ' + dev.speed + 'X'],
+  ];
+  const x = 8, h = rows.length * 14 + 30, y = H - h - 8;
+  ctx.fillStyle = 'rgba(20,4,24,0.85)'; ctx.fillRect(x, y, 230, h);
+  ctx.fillStyle = '#fc74b4'; ctx.fillRect(x, y, 230, 2);
+  drawText('DEV MODE', x + 8, y + 8, 2, '#fc74b4', 'left');
+  drawText('` HIDE', x + 222, y + 8, 2, '#7c7c9c', 'right');
+  rows.forEach(([k, t], i) => {
+    drawText(k, x + 30, y + 26 + i * 14, 2, '#f8d878', 'right', false);
+    drawText(t, x + 38, y + 26 + i * 14, 2, '#fcfcfc', 'left', false);
+  });
+}
+
+// ============================================================
+//  INPUT
+// ============================================================
+const BLOCK = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab', 'Quote', 'Slash'];
+addEventListener('keydown', e => {
+  if (BLOCK.includes(e.code)) e.preventDefault();
+  initAudio();
+  keys[e.code] = true;
+  if (e.repeat && state !== 'shop') return;
+
+  if (e.code === 'KeyM') setMusic(!musicOn);
+  if (e.code === 'KeyN' && !resetAsk) setSfx(!sfxOn);
+  if (e.code === 'KeyF' && !e.repeat && !resetAsk) { save.autoFire = !save.autoFire; play('select'); }
+  if (e.code === 'Backquote' && !e.repeat) { cycleDev(); return; }
+  if (dev.on && !e.repeat && !resetAsk && devKey(e.code)) return;
+
+  if (state === 'shop') {
+    const c = e.code;
+    if (resetAsk) {
+      if (c === 'KeyY' && !e.repeat) { resetProgress(); openShop(); shopMessage('PROGRESS RESET', '#f83800'); }
+      else if (c === 'KeyN' || c === 'Escape') { resetAsk = false; play('select'); }
+      return;
+    }
+    if (c === 'KeyR' && !e.repeat) { resetAsk = true; play('warn'); return; }
+    if (c === 'Tab' || c === 'KeyE') { if (!e.repeat) setTab(shopTab + (e.shiftKey ? -1 : 1)); }
+    else if (c === 'KeyQ') { if (!e.repeat) setTab(shopTab - 1); }
+    else if (c === 'ArrowUp' || c === 'KeyW') shopNav(0, -1);
+    else if (c === 'ArrowDown' || c === 'KeyS') shopNav(0, 1);
+    else if (c === 'ArrowLeft' || c === 'KeyA') shopNav(-1, 0);
+    else if (c === 'ArrowRight' || c === 'KeyD') shopNav(1, 0);
+    else if (c === 'Space' && !e.repeat && acceptT <= 0) shopActivate();
+    else if ((c === 'KeyL' || c === 'Enter') && !e.repeat && acceptT <= 0) resetGame();
+    else if (c === 'Escape' && !e.repeat) state = 'title';
+    return;
+  }
+
+  const active = state === 'intro' || state === 'play' || state === 'cleared';
+  if (paused && resetAsk) {
+    if (e.code === 'KeyY') resetFromPause();
+    else if (e.code === 'KeyN' || e.code === 'Escape') { resetAsk = false; play('select'); }
+    return;
+  }
+  if (paused && e.code === 'KeyR') { resetAsk = true; play('warn'); return; }
+  if (paused && e.code === 'KeyH' && active) { quitToHangar(); return; }
+  if ((e.code === 'KeyP' || e.code === 'Escape') && active) paused = !paused;
+  if (e.code === 'KeyH' && state === 'title') openShop();
+  if ((e.code === 'KeyC' || e.code === 'KeyV') && !paused) useBomb();
+
+  if (e.code === 'Space' || e.code === 'Enter') {
+    if (state === 'title') resetGame();
+    else if (state === 'gameover' && acceptT <= 0) openShop();
+    else if (e.code === 'Space' && !paused) spaceQueued = true;
+  }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+// mouse: click anything in the hangar
+cv.addEventListener('mousedown', e => {
+  initAudio();
+  if (state !== 'shop' || resetAsk || acceptT > 0) return;
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  for (let i = hits.length - 1; i >= 0; i--) {
+    const h = hits[i];
+    if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) { h.fn(); return; }
+  }
+});
+cv.addEventListener('mousemove', e => {
+  if (state !== 'shop') { cv.style.cursor = ''; return; }
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
+  cv.style.cursor = hits.some(h => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) ? 'pointer' : '';
+});
+addEventListener('blur', () => {
+  for (const k in keys) keys[k] = false;
+  if (state === 'intro' || state === 'play' || state === 'cleared') paused = true;
+});
+
+// ============================================================
+//  MAIN LOOP
+// ============================================================
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!paused) {
+    // dev speed: run several smaller steps so fast-forward doesn't skip collisions
+    const sp = dev.on ? dev.speed : 1, n = Math.ceil(sp);
+    for (let k = 0; k < n; k++) update(dt * sp / n);
+  }
+  if (dev.msgT > 0) dev.msgT -= dt;
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
