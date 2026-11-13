@@ -11,22 +11,37 @@
 </style>
 </head>
 <body>
-<canvas id="c" width="960" height="640"></canvas>
+<canvas id="c" height="640"></canvas>
 <script>
 "use strict";
 // ============================================================
 //  SETUP
 // ============================================================
-const W = 960, H = 640;
+// The field is always 640 tall; its width follows the window's shape (960..1500) so the game
+// fills the screen. The width only changes between runs (title / hangar), never mid-run.
+// The hangar keeps its fixed 960-wide layout, centred.
+const H = 640, BASE_W = 960, MAX_W = 1500;
+const fitWidth = () => Math.max(BASE_W, Math.min(MAX_W, Math.round(H * innerWidth / innerHeight / 2) * 2));
+let W = fitWidth();
 const cv = document.getElementById('c');
+cv.width = W;
 const ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 
 function resize() {
-  let s = Math.min(innerWidth / W, innerHeight / H);
-  if (s >= 1) s = Math.floor(s);          // integer scaling keeps pixels crisp
-  cv.style.width = (W * s) + 'px';
-  cv.style.height = (H * s) + 'px';
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  cv.style.width = Math.floor(W * s) + 'px';
+  cv.style.height = Math.floor(H * s) + 'px';
+}
+// called from update() while on the title screen or in the hangar
+function applyWidth() {
+  const w = fitWidth();
+  if (w === W) return;
+  W = w;
+  cv.width = W;
+  ctx.imageSmoothingEnabled = false;
+  for (const st of stars) st.x = Math.random() * W;
+  resize();
 }
 addEventListener('resize', resize);
 resize();
@@ -436,8 +451,9 @@ const SFX = {
     });
   },
 };
+let muted = false;          // the hangar weapon preview runs silently
 function play(name) {
-  if (!AC) return;
+  if (!AC || muted) return;
   SFX[name](AC.currentTime + 0.005);
 }
 
@@ -497,7 +513,7 @@ const FORMS = {
   v5:   [[0, 0], [-50, -36], [50, -36], [-100, -72], [100, -72]],
   solo: [[0, 0]],
 };
-// ---- The 20 enemy types ----
+// ---- The 21 enemy types ----
 // hp = base hit points (scaled up each wave), pts = score, dust = stardust dropped, ram = damage
 // when they hit you, debut = wave index (0-based) they first appear, heavy = big ship that
 // spawns on its own, cross = allowed in side squadrons. Hitbox = sprite size.
@@ -566,19 +582,29 @@ const ETYPES = {
        'R.............R', 'RR...........RR', '.RRK.......KRR.', '..RKKK.K.KKKR..', '...KKKKKKKKK...',
        '...KRKWWWKRK...', '....KKKRKKK....', '.....KK.KK.....', '......K.K......'],
        pal: { K:'#303040', R:'#f83800', W:'#fcfcfc' }, warn: { K:'#a80020', W:'#f8d878' } },
+  // space station: parks in one spot for the whole wave; appears in every non-boss wave
+  A: { name: 'SPACE STATION', hp: 8, pts: 600, dust: 12, ram: 3, debut: 0, station: 1, scale: 4, rows: [
+       '........LLLLL........', '......LLDDDDDLL......', '.....LDDCCCCCDDL.....', 'SSSS.LDCCRRRCCDL.SSSS',
+       'SsSsLLDCRRYRRCDLLsSsS', 'SSSSLDDCRYYYRCDDLSSSS', 'SsSsLLDCRRYRRCDLLsSsS', 'SSSS.LDCCRRRCCDL.SSSS',
+       '.....LDDCCCCCDDL.....', '......LLDDDDDLL......', '........LLDLL........', '.........LDL.........',
+       '..........R..........'],
+       pal: { L:'#9c9cb4', D:'#4c4c6c', C:'#5c8c9c', R:'#a80020', Y:'#fca044', S:'#3c64c8', s:'#1c2c6c' },
+       warn: { R:'#f83800', Y:'#fcfcfc', C:'#b8f8fc' } },
   D: { name: 'DREADNOUGHT', hp: 14, pts: 1000, dust: 25, ram: 3, debut: 15, heavy: 1, rows: DREAD_ROWS,
        pal: DREAD_PAL, warn: { R:'#fca044', O:'#fcfcfc' } },
 };
 for (const k in ETYPES) {     // build each type's sprites (normal, white hit-flash, optional warning)
   const T = ETYPES[k], pal = T.pal || PAL;
-  T.spr = { n: makeSprite(T.rows, pal, 3), w: solidSprite(T.rows, '#fcfcfc', 3) };
-  if (T.warn) T.spr.warn = makeSprite(T.rows, { ...pal, ...T.warn }, 3);
+  const sc = T.scale || 3;
+  T.spr = { n: makeSprite(T.rows, pal, sc), w: solidSprite(T.rows, '#fcfcfc', sc) };
+  if (T.warn) T.spr.warn = makeSprite(T.rows, { ...pal, ...T.warn }, sc);
+  if (T.station) T.heavy = 1;   // ramming a station hurts; it isn't in the random heavy pool
   T.w = T.spr.n.width; T.h = T.spr.n.height;
   T.kc = [...new Set(Object.values(pal))].slice(0, 3);   // explosion colours
 }
 const ETYPE_KEYS = Object.keys(ETYPES);
 const LIGHT = ETYPE_KEYS.filter(k => !ETYPES[k].heavy);
-const HEAVY = ETYPE_KEYS.filter(k => ETYPES[k].heavy);
+const HEAVY = ETYPE_KEYS.filter(k => ETYPES[k].heavy && !ETYPES[k].station);
 const SWARM = 'IWPZNE';      // free-roaming types: they show up in pairs/small packs, not big V's
 const MAX_WAVES = 20;
 const LEAVE_SPEED = 160;
@@ -604,6 +630,15 @@ function pickType(n, allow = null) {
   return 'S';
 }
 
+// A small group for a boss fight: mostly the early ship types, hovering below the boss.
+let escortT = 4;
+function escortSpec(n) {
+  const cap = Math.max(1, Math.floor(n * 0.35));   // newest debut wave allowed
+  const form = Math.random() < 0.5 ? 'pair' : 'v3';
+  let types = '';
+  for (let k = 0; k < FORMS[form].length; k++) types += pickType(n, t => ETYPES[t].debut <= cap);
+  return { form, types, escort: true, x: rand(200, W - 200), hoverY: rand(270, 330), hover: rand(4, 6) };
+}
 // A squadron that crosses from one side to the other; spin = loops partway across.
 function sideSpec(n, spin) {
   const len = n < 3 ? 3 : 3 + ((Math.random() * 3) | 0);
@@ -620,7 +655,7 @@ function makeWave(n) {
   const groups = [];
   const gap = () => rand(Math.max(1.0, 3 - n * 0.12), Math.max(2.2, 6 - n * 0.25));
   const mk = (form, types, extra) => ({
-    form, types, x: rand(200, 760), hoverY: rand(140, 250), hover: rand(4, 5.5),
+    form, types, x: rand(200, W - 200), hoverY: rand(140, 250), hover: rand(4, 5.5),
     delay: groups.length ? gap() : 0, ...extra,
   });
   const debut = ETYPE_KEYS.filter(k => k !== 'S' && ETYPES[k].debut === n);
@@ -631,6 +666,7 @@ function makeWave(n) {
     const pool = n === 0 ? ['pair', 'pair', 'v3', 'v4'] : n < 3 ? ['pair', 'v3', 'v4', 'v5'] : ['v3', 'v4', 'v5', 'v5'];
     // a brand-new ship type gets its own showcase group first
     for (const k of debut) {
+      if (ETYPES[k].station) continue;   // stations are placed below
       if (ETYPES[k].heavy) groups.push(mk('solo', k, { x: W / 2, hoverY: 130, hover: 12, sway: 140, swayF: 0.45 }));
       else if (k === 'W') groups.push(mk('v5', 'WWWWW'));
       else groups.push(mk(SWARM.includes(k) ? 'pair' : 'v3', k.repeat(SWARM.includes(k) ? 2 : 3)));
@@ -650,8 +686,15 @@ function makeWave(n) {
     for (let i = 0; i < hc && heavies.length; i++) {
       const k = heavies[(Math.random() * heavies.length) | 0];
       groups.splice(2 + ((Math.random() * (groups.length - 1)) | 0), 0,
-        mk('solo', k, { x: W / 2 + rand(-150, 150), hoverY: rand(110, 160), hover: 11, sway: 120, swayF: 0.45 }));
+        mk('solo', k, { x: W / 2 + rand(-0.16, 0.16) * W, hoverY: rand(110, 160), hover: 11, sway: 120, swayF: 0.45 }));
     }
+    // space stations: park early in the wave and stay put until destroyed
+    const nst = n < 4 ? 1 : n < 10 ? 2 : 3;
+    const slots = [W / 4, W / 2, W * 3 / 4].sort(() => Math.random() - 0.5);
+    for (let i = 0; i < nst; i++)
+      groups.splice(Math.min(groups.length, 1 + i * 3), 0,
+        { ...mk('solo', 'A', { x: slots[i] + rand(-30, 30), hoverY: rand(115, 170), hover: 1e9, sway: 0, swayF: 0 }),
+          delay: i ? gap() : 1.0 });
     // side squadrons: some fly straight across, others loop partway while firing
     const sides = n === 0 ? 1 : Math.min(5, 1 + Math.floor(n / 2));
     for (let i = 0; i < sides; i++) {
@@ -996,7 +1039,7 @@ const wCd  = (id, lv = save.weapons[id].rate) => WMAP[id].cd / (1 + 0.1 * lv);  
 const upCost = (id, lv) => Math.round((20 + 18 * lv) * (1 + WMAP[id].tier * 0.2) / 5) * 5;
 const curShip = () => SHIPS[save.ship];
 const shipSpr = (i = save.ship) => SPR.ships[i];
-const moveSpeed = () => curShip().speed;
+const moveSpeed = () => curShip().speed * W / BASE_W;   // faster on a wider field
 
 // ---- Progress: stardust bank, ships, weapons, slots, run history ----
 // Kept in memory only, so a page refresh always starts completely fresh.
@@ -1028,7 +1071,6 @@ let flashT = 0, flashMax = 1, quake = 0;   // full-screen white flash; low rumbl
 let shopTab = 0;            // 0 ships | 1 weapons | 2 history
 let shipSel = 0, wRow = 0, wCol = 1, activeSlot = 1;   // cursors in the ships / weapons tabs
 let shopMsg = null, shopMsgT = 0, flashKey = '', shopFlashT = 0;
-let hits = [];              // clickable hangar regions, rebuilt every frame
 let arcs = [];              // arc-coil lightning bolts being drawn
 let histSel = -1, histStart = 0;
 let resetAsk = false;       // 'reset all progress?' prompt is open (hangar or pause menu)
@@ -1042,11 +1084,148 @@ for (let i = 0; i < 220; i++) {
   stars.push({
     x: Math.random() * W, y: Math.random() * H,
     sp: [18, 45, 95][layer], s: [1, 2, 2][layer],
-    col: ['#3c3c64', '#7c7cb4', '#fcfcfc'][layer],
+    col: ['#26263e', '#48486c', '#8484a8'][layer],   // kept dim so enemy bullets stand out
   });
 }
 
+// ---- Background planets: three parallax layers (distant, mid, close-up with a glowing aura).
+// Each planet is rendered once into a small canvas (pixel-art shading with ordered dithering)
+// and drawn scaled up with smoothing off, so it matches the chunky sprites.
+function hash2(x, y, s) {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1442695041)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+function vnoise(x, y, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash2(xi, yi, s), b = hash2(xi + 1, yi, s), c = hash2(xi, yi + 1, s), d = hash2(xi + 1, yi + 1, s);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function fbm(x, y, s) {
+  let t = 0, a = 0.5, f = 1;
+  for (let i = 0; i < 4; i++) { t += vnoise(x * f, y * f, s + i * 17) * a; a *= 0.5; f *= 2; }
+  return t / 0.9375;
+}
+const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16 - 0.5);
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+// colour ramps run dark -> light; glow is the aura colour for close-up planets
+const PLANET_KINDS = [
+  { name: 'rock',  ramp: ['#141018', '#2c2230', '#4c3c44', '#7c6058', '#a88c74'], glow: '#fca044', gas: 0 },
+  { name: 'ice',   ramp: ['#0c1424', '#1c3454', '#345c80', '#5c94b0', '#a8d4e0'], glow: '#7cf8fc', gas: 0 },
+  { name: 'gas',   ramp: ['#140c20', '#30203c', '#583454', '#8c5458', '#c49470'], glow: '#fc74b4', gas: 1 },
+  { name: 'lava',  ramp: ['#140606', '#340c0c', '#5c1810', '#983418', '#e07830'], glow: '#f83800', gas: 0 },
+  { name: 'moss',  ramp: ['#08140c', '#14301c', '#2c5428', '#5c8040', '#a4b870'], glow: '#58d854', gas: 0 },
+  { name: 'ocean', ramp: ['#060e20', '#0c2850', '#184c80', '#30849c', '#90d0c0'], glow: '#3cbcfc', gas: 0 },
+  { name: 'storm', ramp: ['#0c0c1c', '#1c1c3c', '#343464', '#585898', '#9494cc'], glow: '#7c7cfc', gas: 1 },
+];
+const BG_RGB = [5, 3, 15];
+// R = radius in low-res pixels; fog fades distant planets into the background;
+// glow = aura width as a fraction of the radius (0 for none)
+function renderPlanet(kind, R, fog, glow, seed) {
+  const ramp = kind.ramp.map(hexRGB), gcol = hexRGB(kind.glow);
+  const rings = kind.gas && Math.random() < 0.6;
+  const ext = Math.ceil(R * Math.max(1 + glow, rings ? 2.1 : 1)) + 1;
+  const size = ext * 2;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d'), img = g.createImageData(size, size), px = img.data;
+  const L = [-0.62, -0.5, 0.6], ll = Math.hypot(...L);
+  const tilt = rand(0.22, 0.34), rot = rand(-0.35, 0.35), cr = Math.cos(rot), sr = Math.sin(rot);
+  const bands = rand(5, 9), sc = R > 60 ? 3.2 : 2.4;
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const put = (i, rgb, alpha) => {
+    const f = mix(rgb, BG_RGB, fog);
+    px[i] = f[0]; px[i + 1] = f[1]; px[i + 2] = f[2]; px[i + 3] = alpha * 255;
+  };
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4, dth = BAYER4[(y & 3) * 4 + (x & 3)];
+    const nx = (x - ext + 0.5) / R, ny = (y - ext + 0.5) / R, d2 = nx * nx + ny * ny, d = Math.sqrt(d2);
+    // ring coordinates (ring plane tilted towards the viewer)
+    let ringHit = null;
+    if (rings) {
+      const rx = nx * cr + ny * sr, ry = (-nx * sr + ny * cr) / tilt, rr = Math.hypot(rx, ry);
+      if (rr > 1.35 && rr < 2.05) {
+        const band = vnoise(rr * 9, 0, seed + 5);
+        if (band > 0.3) ringHit = { front: ry > 0, t: 0.35 + band * 0.5 + (rx < 0 ? 0.1 : -0.1) };
+      }
+    }
+    const ringPx = () => {
+      const k = Math.max(0, Math.min(4, Math.floor((ringHit.t + dth * 0.3) * 5)));
+      put(i, ramp[Math.max(1, k)], 1);
+    };
+    if (d2 <= 1) {
+      if (ringHit && ringHit.front) { ringPx(); continue; }
+      const nz = Math.sqrt(1 - d2);
+      const lam = Math.max(0, (nx * L[0] + ny * L[1] + nz * L[2]) / ll);
+      let surf;
+      if (kind.gas) surf = 0.5 + 0.5 * Math.sin(ny * bands + fbm(nx * 2, ny * 7, seed) * 3.5);
+      else {
+        const k = 1 / (0.45 + 0.55 * nz);   // squash noise towards the limb so it reads as a sphere
+        surf = fbm(nx * sc * k + 10, ny * sc * k + 10, seed);
+        if (surf > 0.62) surf += 0.15;       // highlands / crater rims
+      }
+      const tone = Math.min(1, (0.12 + 0.95 * lam) * (0.55 + 0.6 * surf));
+      const idx = Math.max(0, Math.min(4, Math.floor((tone + dth * 0.22) * 5)));
+      let rgb = ramp[idx];
+      if (glow) rgb = mix(rgb, gcol, Math.max(0, (d - 0.78) / 0.22) * 0.55);   // atmosphere at the rim
+      put(i, rgb, 1);
+    } else if (ringHit) ringPx();
+    else if (glow && d < 1 + glow) {
+      // aura: stepped falloff, dithered so it stays pixelated
+      const a = Math.pow(1 - (d - 1) / glow, 2) * 0.6;
+      const q = Math.round((a + dth * 0.12) * 6) / 6;
+      if (q > 0) put(i, gcol, Math.min(0.6, q));
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+// sp = scroll speed (px/s at normal pace), r = on-screen radius range, ps = pixel size,
+// gap = seconds between new planets, max = how many at once
+const PLANET_LAYERS = [
+  { sp: 5,  r: [10, 26],   ps: 2, fog: 0.55, glow: 0,    gap: [8, 18],  max: 3 },   // distant
+  { sp: 13, r: [42, 80],   ps: 3, fog: 0.3,  glow: 0,    gap: [22, 40], max: 1 },   // mid
+  { sp: 34, r: [190, 300], ps: 4, fog: 0,    glow: 0.55, gap: [30, 55], max: 1 },   // close-up
+];
+const planets = [];
+const planetT = PLANET_LAYERS.map(l => rand(l.gap[0], l.gap[1]) * 0.5);
+function spawnPlanet(li, y) {
+  const Ly = PLANET_LAYERS[li];
+  const R = Math.round(rand(Ly.r[0], Ly.r[1]) / Ly.ps);
+  const kind = PLANET_KINDS[(Math.random() * PLANET_KINDS.length) | 0];
+  const img = renderPlanet(kind, R, Ly.fog, Ly.glow, (Math.random() * 1e6) | 0);
+  const half = img.width * Ly.ps / 2, r = R * Ly.ps;
+  // close-ups hug a side edge so the middle of the play area stays clear
+  const x = li === 2 ? (Math.random() < 0.5 ? rand(-0.25, 0.15) * r : W - rand(-0.25, 0.15) * r) : rand(40, W - 40);
+  planets.push({ li, img, x, y: y ?? -half, half, sp: Ly.sp * rand(0.85, 1.15) });
+}
+spawnPlanet(0, rand(80, 300)); spawnPlanet(0, rand(350, 600)); spawnPlanet(1, rand(100, 250)); spawnPlanet(2, H - 120);
+function updatePlanets(dt) {
+  for (let i = planets.length - 1; i >= 0; i--) {
+    const p = planets[i];
+    p.y += p.sp * bgMul * dt;
+    if (p.y - p.half > H) planets.splice(i, 1);
+  }
+  PLANET_LAYERS.forEach((Ly, li) => {
+    if ((planetT[li] -= dt * bgMul) > 0) return;
+    planetT[li] = rand(Ly.gap[0], Ly.gap[1]);
+    if (planets.filter(p => p.li === li).length < Ly.max) spawnPlanet(li);
+  });
+}
+function drawPlanets() {
+  for (let li = 0; li < PLANET_LAYERS.length; li++) {
+    const ps = PLANET_LAYERS[li].ps;
+    for (const p of planets) {
+      if (p.li !== li) continue;
+      const w = p.img.width * ps;
+      ctx.drawImage(p.img, Math.round(p.x - w / 2), Math.round(p.y - w / 2), w, w);
+    }
+  }
+}
+
 function resetGame() {
+  applyWidth();   // pick up any window resize before the run locks the field width
   player = { x: W / 2, y: H - 60, lives: curShip().hull, maxLives: curShip().hull, inv: 0, cds: [0, 0, 0], dead: false, deadT: 0,
              bombs: BOMB_START };
   waveIdx = 0;
@@ -1072,6 +1251,7 @@ function nextWave() {
 }
 function beginWave() {
   spawnIdx = 0;
+  escortT = 4;
   spawnT = 0;
   state = 'play';
 }
@@ -1113,12 +1293,12 @@ function spawnGroup(spec) {
   const offs = FORMS[spec.form];
   const solo = spec.form === 'solo';
   const grp = {
-    x: spec.x, y: -40, hoverY: spec.hoverY, hover: spec.hover,
+    x: spec.x, y: -40, hoverY: spec.hoverY, hover: spec.hover, escort: !!spec.escort,
     phase: 'enter', t: 0, vy: 0, ph: solo ? 0 : Math.random() * 6, members: [],
     enter: solo ? 90 : cfg.enter, sway: spec.sway ?? cfg.sway, swayF: spec.swayF ?? cfg.swayF,
   };
   [...spec.types].forEach((ch, i) => {
-    const e = newEnemy(ch, grp.x + offs[i][0], grp.y + offs[i][1], { grp, ox: offs[i][0], oy: offs[i][1] });
+    const e = newEnemy(ch, grp.x + offs[i][0], grp.y + offs[i][1], { grp, ox: offs[i][0], oy: offs[i][1], escort: grp.escort });
     grp.members.push(e);
   });
   groups.push(grp);
@@ -1129,6 +1309,7 @@ function spawnBoss(idx) {
   const def = BOSSES[idx];
   // starts fully above the screen and grinds its way down
   const b = { def, x: W / 2, y: -def.hull.bot * 4 - 10, t: 0, bob: 0, entering: true, parts: [], core: null,
+              timeLeft: BOSS_TIME[idx] ?? 90, leaving: false, leaveV: 0,
               scars: [], rumbleT: 0 };
   const piece = (k, ox, oy, hp, spr) => {
     const s = def.spr[spr];
@@ -1145,6 +1326,9 @@ function spawnBoss(idx) {
   play('alarm');
 }
 const BOSS_Y = 150;
+// Seconds you get to destroy each boss (counted once it has finished arriving). When time
+// runs out it retreats off the top of the screen, still firing: no kill, no reward.
+const BOSS_TIME = [75, 90, 105, 120];
 function updateBoss(b, dt) {
   b.t += dt;
   if (b.dying !== undefined) { updateBossDeath(b, dt); return; }
@@ -1154,8 +1338,19 @@ function updateBoss(b, dt) {
     quake = 2;
     if ((b.rumbleT -= dt) <= 0) { b.rumbleT = 0.55; play('rumble'); }
     if (b.y >= BOSS_Y) { b.y = BOSS_Y; b.entering = false; b.t = 0; shake = Math.max(shake, 0.35); play('rumble'); }
+  } else if (b.leaving) {
+    b.leaveV = Math.min(150, b.leaveV + 45 * dt);
+    b.y -= b.leaveV * dt;
+    quake = Math.max(quake, 1);
+    if ((b.rumbleT -= dt) <= 0) { b.rumbleT = 0.7; play('rumble'); }
+    if (b.y + b.def.hull.bot * 4 + 20 < 0) { bossEscaped(b); return; }
   } else {
     b.x = W / 2 + Math.sin(b.t * 0.25) * b.def.sway;
+    if ((b.timeLeft -= dt) <= 0) {
+      b.timeLeft = 0; b.leaving = true; b.rumbleT = 0;
+      popups.push({ x: W / 2, y: 300, t: 2.5, text: b.def.name + ' IS RETREATING!', col: '#fca044' });
+      play('alarm');
+    }
   }
   b.bob = b.entering ? 0 : Math.sin(b.t * 1.1) * 5;
   for (const e of [...b.parts, b.core]) { e.x = b.x + e.ox; e.y = b.y + e.oy + b.bob; }
@@ -1208,7 +1403,7 @@ function updateBossDeath(b, dt) {
 // Boss parts: each kind has its own attack. The core fires rings that get faster as parts fall.
 function updateBossPart(e, dt, cfg) {
   const b = e.boss;
-  if (b.entering || player.dead) return;
+  if (b.entering || player.dead) return;   // keeps firing while it retreats
   if (tickLaser(e, dt)) return;
   e.atkT -= dt;
   const ox = e.x, oy = e.y + e.h / 2;
@@ -1257,6 +1452,12 @@ function updateBossPart(e, dt, cfg) {
         for (const s of [-1, 1]) spawnFree('W', e.x + s * 12, e.y + 16, { vx: s * 60, vy: 120, nodrop: true });
       e.atkT = rand(3.0, 4.0); play('dive'); return;
   }
+}
+function bossEscaped(b) {
+  for (const p of [...b.parts, b.core]) if (p.alive) removeEnemy(p);
+  const i = bosses.indexOf(b);
+  if (i >= 0) bosses.splice(i, 1);
+  popups.push({ x: W / 2, y: 300, t: 2.5, text: b.def.name + ' ESCAPED', col: '#f83800' });
 }
 function bossDestroyed(b) {
   b.dying = BOSS_DEATH_TIME; b.boomT = 0;     // set first: parts killed below don't drop pickups
@@ -1320,10 +1521,10 @@ function killEnemy(e) {
 
 // ---- Pickups: hearts and bombs that sometimes fall out of a wreck ----
 const PICKUP_LIFE = 12, PICKUP_GRAB = 30, BOMB_START = 3, BOMB_MAX = 3;
-const DROP_CHANCE = { light: [0.04, 0.03], heavy: [0.14, 0.12], part: [0.2, 0.2] };   // [heart, bomb]
+const DROP_CHANCE = { light: [0.04, 0.03], escort: [0.12, 0.14], heavy: [0.14, 0.12], part: [0.2, 0.2] };   // [heart, bomb]
 function maybeDrop(e) {
   if (e.nodrop || e.part === 'core' || (e.boss && e.boss.dying !== undefined)) return;
-  const [ph, pb] = DROP_CHANCE[e.boss ? 'part' : e.heavy ? 'heavy' : 'light'];
+  const [ph, pb] = DROP_CHANCE[e.boss ? 'part' : e.heavy ? 'heavy' : e.escort ? 'escort' : 'light'];
   const r = Math.random();
   if (r < ph) spawnPickup(e.x, e.y, 'heart');
   else if (r < ph + pb) spawnPickup(e.x, e.y, 'bomb');
@@ -1631,6 +1832,7 @@ function update(dt) {
     s.y += s.sp * bgMul * dt;
     if (s.y > H) { s.y -= H; s.x = Math.random() * W; }
   }
+  updatePlanets(dt);
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.x += p.vx * dt; p.y += p.vy * dt;
@@ -1650,8 +1852,9 @@ function update(dt) {
   if (dustPulse > 0) dustPulse -= dt;
   if (shopMsgT > 0) shopMsgT -= dt;
   if (shopFlashT > 0) shopFlashT -= dt;
-  if (state !== 'shop') hits = [];
 
+  if (state === 'shop') updatePreview(dt);
+  if (state === 'title' || state === 'shop') applyWidth();
   if (state === 'title' || state === 'gameover' || state === 'shop') { spaceQueued = false; return; }
 
   updatePlayer(dt);
@@ -1785,6 +1988,17 @@ function updateEnemies(dt) {
       spawnGroup(spec);
       spawnIdx++;
       spawnT = 0;
+    }
+  }
+
+  // ---- boss escorts: while a boss is fighting, small groups of early ship types keep arriving ----
+  const fighting = bosses.find(b => !b.entering && !b.leaving && b.dying === undefined);
+  if (cfg.boss && fighting) {
+    escortT -= dt;
+    const alive = enemies.filter(e => e.escort).length;
+    if (escortT <= 0 && alive < 4 + Math.floor(cfg.n / 5)) {
+      spawnGroup(escortSpec(cfg.n));
+      escortT = rand(3.5, 5.5);
     }
   }
 
@@ -1939,7 +2153,7 @@ const BEHAVIOUR = {
   P: (e, dt, cfg) => updatePhantom(e, dt, cfg),
   D: (e, dt, cfg, canAct) => updateDread(e, dt, cfg, canAct),
   W: updateWasp, Z: updateSkimmer, N: updateSniper, E: updateEcho,
-  T: updateSentry, C: updateCarrier, O: updateOrbiter, R: updateReaper,
+  T: updateSentry, C: updateCarrier, A: updateStation, O: updateOrbiter, R: updateReaper,
 };
 const offScreen = (e, m = 40) => e.y > H + m || e.y < -m * 2 || e.x < -m || e.x > W + m;
 
@@ -2039,6 +2253,31 @@ function updateSentry(e, dt, cfg, canAct) {
     eShot(e.x, e.y, e.spin, cfg.bspeed * 0.6);
     eShot(e.x, e.y, e.spin + Math.PI, cfg.bspeed * 0.6);
     if (++e.burst > 26) e.atkT = rand(1.4, 2.0);
+  }
+}
+// Space station: hovers in place for the whole wave. Alternates a slow rotating
+// cross of heavy shells with an aimed 3-shot burst; its core flashes before each attack.
+function updateStation(e, dt, cfg, canAct) {
+  if (!canAct) return;
+  if (e.mode === 'spin') {
+    e.fireT -= dt;
+    if (e.fireT > 0) return;
+    e.fireT = 0.35;
+    const k = cfg.n >= 8 ? 6 : 4;
+    for (let i = 0; i < k; i++) eShot(e.x, e.y, e.spin + i * Math.PI * 2 / k, cfg.bspeed * 0.5, 'big');
+    e.spin += 0.28;
+    play('enemyShot');
+    if (--e.shots <= 0) { e.mode = null; e.atkT = rand(2.2, 3.2) / cfg.speedMul; }
+    return;
+  }
+  e.atkT -= dt;
+  if (e.atkT > 0) return;
+  e.alt = !e.alt;
+  if (e.alt) { e.mode = 'spin'; e.shots = cfg.n >= 10 ? 6 : 4; e.fireT = 0; }
+  else {
+    eFan(e.x, e.y + e.h / 2, aimAt(e.x, e.y), 3, 0.18, cfg.bspeed * 0.8);
+    play('enemyShot');
+    e.atkT = rand(2.2, 3.2) / cfg.speedMul;
   }
 }
 // Carrier: launches wasps and fires a slow aimed fan.
@@ -2155,9 +2394,9 @@ function updateInterceptor(e, dt, cfg) {
     e.breakT -= dt;
     if (e.breakT > 0) return;
     e.free = true; e.mode = 'weave'; e.vx = 0; e.vy = 0; e.retarget = 0;
-    e.diveT = rand(1.5, 3.5); e.fireT = rand(0.5, 1.2); e.life = rand(7, 10);
+    e.diveT = rand(1.5, 3.5); e.fireT = rand(0.9, 1.6); e.life = rand(7, 10);
   }
-  const sp = 230 * cfg.speedMul;
+  const sp = 190 * cfg.speedMul;
   if (e.mode === 'weave') {
     e.retarget -= dt;
     if (e.retarget <= 0) { e.retarget = rand(0.3, 0.8); e.tx = rand(40, W - 40); e.ty = rand(60, H * 0.5); }
@@ -2167,20 +2406,20 @@ function updateInterceptor(e, dt, cfg) {
     e.vy += (dy / d * sp - e.vy) * k;
     e.fireT -= dt;
     if (e.fireT <= 0 && !player.dead) {
-      e.fireT = rand(1.1, 2.0) / cfg.speedMul;
-      eShot(e.x, e.y + e.h / 2, aimAt(e.x, e.y), cfg.bspeed * 1.1);
+      e.fireT = rand(1.6, 2.6) / cfg.speedMul;
+      eShot(e.x, e.y + e.h / 2, aimAt(e.x, e.y), cfg.bspeed * 0.9);
       play('enemyShot');
     }
     e.diveT -= dt; e.life -= dt;
     if (player.dead) { if (e.life <= 0) { e.mode = 'dash'; e.vx = 0; e.vy = 400; } }
-    else if (e.diveT <= 0 || e.life <= 0) { e.mode = 'aim'; e.warn = 0.5; play('dive'); }
+    else if (e.diveT <= 0 || e.life <= 0) { e.mode = 'aim'; e.warn = 0.8; play('dive'); }
   } else if (e.mode === 'aim') {
     const f = Math.pow(0.85, dt * 60);
     e.vx *= f; e.vy *= f;
     e.warn -= dt;
     if (e.warn <= 0) {
       e.warn = 0;
-      const a = aimAt(e.x, e.y), ds = 480 + cfg.n * 10;
+      const a = aimAt(e.x, e.y), ds = 400 + cfg.n * 8;
       e.vx = Math.cos(a) * ds; e.vy = Math.sin(a) * ds;
       e.mode = 'dash';
     }
@@ -2441,10 +2680,13 @@ function draw() {
     ctx.fillStyle = s.col;
     ctx.fillRect(s.x | 0, (s.y | 0) - len, s.s, s.s + len);
   }
+  drawPlanets();
 
   if (state === 'shop') {
-    drawShop();
-    drawParticles();
+    // the hangar is laid out for 960 wide: draw it centred with W pinned to 960
+    const realW = W;
+    ctx.save(); ctx.translate((realW - BASE_W) / 2, 0); W = BASE_W;
+    try { drawShop(); drawParticles(); } finally { W = realW; ctx.restore(); }
     drawAudioIcons();
     drawDev();
     return;
@@ -2544,68 +2786,8 @@ function drawHull(b) {
   }
 }
 
-function drawWorld() {
-  for (const b of bosses) drawHull(b);
-  // lasers go under the ships
-  for (const e of enemies) {
-    if (!e.laser) continue;
-    const x = Math.round(e.x), y0 = Math.round(e.y + e.h / 2 - 4);
-    if (e.laser.phase === 'charge') {
-      if (((time * 30) | 0) % 2) { ctx.fillStyle = '#f83800'; ctx.fillRect(x - 1, y0, 2, H - y0); }
-      const s = Math.round((1 - e.laser.t) * 14) + 2;
-      ctx.fillStyle = '#fca044'; ctx.fillRect(x - s / 2 | 0, y0 - s / 2 | 0, s, s);
-    } else {
-      const w = Math.round(e.laser.half * 2 + Math.sin(time * 60) * (e.laser.half > 6 ? 3 : 1));
-      ctx.fillStyle = '#f83800'; ctx.fillRect(x - (w >> 1), y0, w, H - y0);
-      ctx.fillStyle = '#fca044'; ctx.fillRect(x - (w * 0.3 | 0), y0, w * 0.6 | 0, H - y0);
-      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - 2, y0, 4, H - y0);
-    }
-  }
-
-  // sniper sight lines: red while tracking, flashing white once locked on
-  for (const e of enemies) {
-    if (e.type !== 'N' || e.mode !== 'aim' || e.aim === undefined) continue;
-    const locked = e.warn > 0;
-    if (locked && ((time * 20) | 0) % 2) continue;
-    ctx.fillStyle = locked ? '#fcfcfc' : 'rgba(248,56,0,0.6)';
-    for (let d = 14; d < 1000; d += 10)
-      ctx.fillRect(Math.round(e.x + Math.cos(e.aim) * d) - 1, Math.round(e.y + Math.sin(e.aim) * d) - 1, 2, 2);
-  }
-
-  // bosses: core first, then its parts on top
-  const order = enemies.filter(e => e.part === 'core').concat(enemies.filter(e => e.part !== 'core'));
-  for (const e of order) {
-    const warning = e.warn > 0 || (e.laser && e.laser.phase === 'charge') || (e.type === 'F' && e.fireT < 0.4);
-    let spr = e.spr.n;
-    if (e.flash > 0) spr = e.spr.w;
-    else if (e.spr.warn && warning && ((time * 14) | 0) % 2 === 0) spr = e.spr.warn;
-    if (e.type === 'P') ctx.globalAlpha = Math.max(0, e.alpha * (0.8 + 0.2 * Math.sin(time * 20)));
-    if (e.cross || e.rotate) {   // sprites face down; turn them to face their heading
-      ctx.save();
-      ctx.translate(Math.round(e.x), Math.round(e.y));
-      ctx.rotate(e.ang - Math.PI / 2);
-      ctx.drawImage(spr, -Math.round(spr.width / 2), -Math.round(spr.height / 2));
-      ctx.restore();
-    } else blit(spr, e.x, e.y);
-    ctx.globalAlpha = 1;
-    if (e.shield) {              // knight's energy shield
-      const x = Math.round(e.x - e.w / 2 - 4), y = Math.round(e.y - e.h / 2 - 4);
-      ctx.strokeStyle = ((time * 12) | 0) % 2 ? '#3cbcfc' : '#b8f8fc'; ctx.lineWidth = 2;
-      ctx.strokeRect(x, y, e.w + 8, e.h + 8);
-      ctx.fillStyle = '#3cbcfc'; ctx.fillRect(x, y + e.h + 6, e.w + 8, 3);
-    }
-    if (e.boss && !e.boss.entering) {   // boss pieces show health bars
-      const core = e.part === 'core', bw = core ? 90 : Math.min(50, e.w);
-      const bx = Math.round(e.x - bw / 2), by = Math.round(e.y - e.h / 2 - (core ? 12 : 9));
-      ctx.fillStyle = '#000'; ctx.fillRect(bx - 1, by - 1, bw + 2, core ? 7 : 6);
-      ctx.fillStyle = '#3c3c50'; ctx.fillRect(bx, by, bw, core ? 5 : 4);
-      const f = Math.max(0, e.hp / e.maxHp);
-      ctx.fillStyle = core ? '#f8d878' : f > 0.5 ? '#58d854' : f > 0.25 ? '#fca044' : '#f83800';
-      ctx.fillRect(bx, by, Math.round(bw * f), core ? 5 : 4);
-    }
-    if (e.warn > 0 && ((time * 14) | 0) % 2 === 0) drawText('!', e.x, e.y - e.h / 2 - 26, 3, '#f83800');
-  }
-
+// player shots and arc-coil lightning (also used by the hangar weapon preview)
+function drawPlayerShots() {
   for (const b of pBullets) {
     const bx = Math.round(b.x), by = Math.round(b.y);
     if (b.kind === 'twin') {
@@ -2656,8 +2838,78 @@ function drawWorld() {
       }
     }
   }
+}
+
+function drawWorld() {
+  for (const b of bosses) drawHull(b);
+  // lasers go under the ships
+  for (const e of enemies) {
+    if (!e.laser) continue;
+    const x = Math.round(e.x), y0 = Math.round(e.y + e.h / 2 - 4);
+    if (e.laser.phase === 'charge') {
+      if (((time * 30) | 0) % 2) { ctx.fillStyle = '#f83800'; ctx.fillRect(x - 1, y0, 2, H - y0); }
+      const s = Math.round((1 - e.laser.t) * 14) + 2;
+      ctx.fillStyle = '#fca044'; ctx.fillRect(x - s / 2 | 0, y0 - s / 2 | 0, s, s);
+    } else {
+      const w = Math.round(e.laser.half * 2 + Math.sin(time * 60) * (e.laser.half > 6 ? 3 : 1));
+      ctx.fillStyle = '#f83800'; ctx.fillRect(x - (w >> 1), y0, w, H - y0);
+      ctx.fillStyle = '#fca044'; ctx.fillRect(x - (w * 0.3 | 0), y0, w * 0.6 | 0, H - y0);
+      ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - 2, y0, 4, H - y0);
+    }
+  }
+
+  // sniper sight lines: red while tracking, flashing white once locked on
+  for (const e of enemies) {
+    if (e.type !== 'N' || e.mode !== 'aim' || e.aim === undefined) continue;
+    const locked = e.warn > 0;
+    if (locked && ((time * 20) | 0) % 2) continue;
+    ctx.fillStyle = locked ? '#fcfcfc' : 'rgba(248,56,0,0.6)';
+    for (let d = 14; d < 1000; d += 10)
+      ctx.fillRect(Math.round(e.x + Math.cos(e.aim) * d) - 1, Math.round(e.y + Math.sin(e.aim) * d) - 1, 2, 2);
+  }
+
+  // bosses: core first, then its parts on top
+  const order = enemies.filter(e => e.part === 'core').concat(enemies.filter(e => e.part !== 'core'));
+  for (const e of order) {
+    const warning = e.warn > 0 || (e.laser && e.laser.phase === 'charge') || (e.type === 'F' && e.fireT < 0.4) ||
+      (e.type === 'A' && !e.mode && e.atkT < 0.5);
+    let spr = e.spr.n;
+    if (e.flash > 0) spr = e.spr.w;
+    else if (e.spr.warn && warning && ((time * 14) | 0) % 2 === 0) spr = e.spr.warn;
+    if (e.type === 'P') ctx.globalAlpha = Math.max(0, e.alpha * (0.8 + 0.2 * Math.sin(time * 20)));
+    if (e.cross || e.rotate) {   // sprites face down; turn them to face their heading
+      ctx.save();
+      ctx.translate(Math.round(e.x), Math.round(e.y));
+      ctx.rotate(e.ang - Math.PI / 2);
+      ctx.drawImage(spr, -Math.round(spr.width / 2), -Math.round(spr.height / 2));
+      ctx.restore();
+    } else blit(spr, e.x, e.y);
+    ctx.globalAlpha = 1;
+    if (e.shield) {              // knight's energy shield
+      const x = Math.round(e.x - e.w / 2 - 4), y = Math.round(e.y - e.h / 2 - 4);
+      ctx.strokeStyle = ((time * 12) | 0) % 2 ? '#3cbcfc' : '#b8f8fc'; ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, e.w + 8, e.h + 8);
+      ctx.fillStyle = '#3cbcfc'; ctx.fillRect(x, y + e.h + 6, e.w + 8, 3);
+    }
+    if (e.boss && !e.boss.entering) {   // boss pieces show health bars
+      const core = e.part === 'core', bw = core ? 90 : Math.min(50, e.w);
+      const bx = Math.round(e.x - bw / 2), by = Math.round(e.y - e.h / 2 - (core ? 12 : 9));
+      ctx.fillStyle = '#000'; ctx.fillRect(bx - 1, by - 1, bw + 2, core ? 7 : 6);
+      ctx.fillStyle = '#3c3c50'; ctx.fillRect(bx, by, bw, core ? 5 : 4);
+      const f = Math.max(0, e.hp / e.maxHp);
+      ctx.fillStyle = core ? '#f8d878' : f > 0.5 ? '#58d854' : f > 0.25 ? '#fca044' : '#f83800';
+      ctx.fillRect(bx, by, Math.round(bw * f), core ? 5 : 4);
+    }
+    if (e.warn > 0 && ((time * 14) | 0) % 2 === 0) drawText('!', e.x, e.y - e.h / 2 - 26, 3, '#f83800');
+  }
+
+  drawPlayerShots();
+  const EB_HALO = { bomb: 7, mine: 6, homing: 6, snipe: 4, big: 7, p: 5 };
   for (const b of eBullets) {
     const x = Math.round(b.x), y = Math.round(b.y);
+    // dark outline separates every enemy shot from the starfield
+    const hh = EB_HALO[b.kind] || 6;
+    ctx.fillStyle = '#000'; ctx.fillRect(x - hh, y - hh, hh * 2, hh * 2);
     if (b.kind === 'bomb') {
       ctx.fillStyle = '#5c4c2c'; ctx.fillRect(x - 5, y - 5, 10, 10);
       ctx.fillStyle = b.fuse - b.t < 0.4 && ((time * 20) | 0) % 2 ? '#fcfcfc' : '#f83800'; ctx.fillRect(x - 2, y - 2, 4, 4);
@@ -2681,8 +2933,8 @@ function drawWorld() {
       ctx.fillStyle = '#7c7cfc'; ctx.fillRect(x - 3, y - 3, 6, 6);
       ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - 1, y - 1, 2, 2);
     } else {
-      ctx.fillStyle = '#f83800'; ctx.fillRect(x - 3, y - 3, 6, 6);
-      ctx.fillStyle = '#fce0a8'; ctx.fillRect(x - 1, y - 1, 2, 2);
+      ctx.fillStyle = '#f83800'; ctx.fillRect(x - 4, y - 4, 8, 8);
+      ctx.fillStyle = '#fce0a8'; ctx.fillRect(x - 2, y - 2, 4, 4);
     }
   }
   for (const r of rockets) {
@@ -2756,6 +3008,13 @@ function drawBossBar() {
     const px = W / 2 - b.parts.length * 8 + i * 16;
     ctx.fillStyle = p.alive ? '#58d854' : '#3c3c50'; ctx.fillRect(px + 2, by + 30, 10, 6);
   });
+  // countdown until the boss gives up and retreats
+  if (b.leaving) drawText('RETREATING', W / 2, by + 42, 2, '#fca044');
+  else if (!b.entering) {
+    const t = Math.ceil(b.timeLeft), low = t <= 10;
+    if (!low || ((time * 4) | 0) % 2 === 0)
+      drawText('TIME ' + ((t / 60) | 0) + ':' + String(t % 60).padStart(2, '0'), W / 2, by + 42, 2, low ? '#f83800' : '#bcbcbc');
+  }
 }
 function drawHUD() {
   // hearts (top-left)
@@ -2783,7 +3042,7 @@ function drawAudioIcons() {
   const y = H - 40;
   const af = save.autoFire;
   drawText('AUTO', W - 110, y + 2, 2, af ? '#58d854' : '#5c5c7c');
-  drawText('F', W - 110, y + 20, 2, af ? '#bcbcbc' : '#5c5c7c');
+  drawText('Q', W - 110, y + 20, 2, af ? '#bcbcbc' : '#5c5c7c');
   for (const it of items) {
     ctx.globalAlpha = it.on ? 1 : 0.45;
     ctx.drawImage(it.spr, it.x, y);
@@ -2817,8 +3076,8 @@ function drawTitle() {
     ['FIRE', 'SPACE'],
     ['PAUSE', 'P / ESC'],
     ['MUSIC / SFX', 'M / N'],
-    ['BOMB', 'C / V'],
-    ['AUTO FIRE', 'F'],
+    ['BOMB', 'F'],
+    ['AUTO FIRE', 'Q'],
     ['HANGAR', 'H'],
     ['DEV MODE', '`'],
   ];
@@ -2834,8 +3093,6 @@ function drawTitle() {
   drawAudioIcons();
 }
 
-// clickable region for the mouse; rebuilt every frame the hangar is drawn
-function btn(x, y, w, h, fn) { hits.push({ x, y, w, h, fn }); }
 const textW = (t, sc) => String(t).length * 4 * sc - sc;
 function costText(cost, rx, y, sc = 2) {   // right-aligned stardust price with gem icon
   const t = String(cost);
@@ -2858,7 +3115,6 @@ function statBar(label, x, y, val, max, cur, txt) {
 }
 
 function drawShop() {
-  hits = [];
   drawText('HANGAR', W / 2, 18, 5, '#3cbcfc');
   const bank = String(save.dust);
   drawDustIcon(52, 63, 2);
@@ -2868,14 +3124,12 @@ function drawShop() {
   // launch button (top right)
   box(770, 48, 150, 34, '#0c2c14', '#58d854');
   drawText('LAUNCH', 845, 58, 3, blink() ? '#58d854' : '#a8f8a8');
-  btn(770, 48, 150, 34, () => resetGame());
 
   // tabs
   TABS.forEach((t, i) => {
     const x = W / 2 - 255 + i * 170, sel = i === shopTab;
     box(x, 94, 160, 30, sel ? '#1a1838' : '#0c0a1c', sel ? '#f8d878' : '#3c3c64');
     drawText(t, x + 80, 104, 2, sel ? '#f8d878' : '#7c7c9c');
-    btn(x, 94, 160, 30, () => setTab(i));
   });
 
   if (shopTab === 0) drawShipsTab();
@@ -2900,7 +3154,6 @@ function drawShipsTab() {
     if (flying) drawText('FLYING', x + 50, y + 104, 2, '#58d854');
     else if (owned) drawText('OWNED', x + 50, y + 104, 2, '#3cbcfc');
     else costText(s.cost, x + 50 + (textW(s.cost, 2) + 10) / 2, y + 104);
-    btn(x, y, 100, 128, () => shipAction(i));
   });
   drawText('SHIPS SET YOUR HULL, SPEED AND GEM MAGNET.', 306, 430, 2, '#bcbcbc');
   drawText('WEAPONS, UPGRADES AND SLOTS ARE SHARED', 306, 452, 2, '#7c7c9c');
@@ -2946,7 +3199,6 @@ function drawWeaponsTab() {
       const id = save.slots[k];
       drawText(id ? WMAP[id].name : 'EMPTY', x + 10, y + 31, 2, id ? WMAP[id].col : '#5c5c7c', 'left');
     }
-    btn(x, y, 172, 56, () => slotAction(k));
   }
 
   // ---- weapon list ----
@@ -2965,7 +3217,6 @@ function drawWeaponsTab() {
       const sel = rowSel && wCol === c, fl = flashKey === 'w' + r + 'c' + c && shopFlashT > 0;
       if (sel || fl) box(x, y + 2, cw, 26, fl ? '#1c4c2c' : '#262450', sel ? '#f8d878' : '#262450');
       draw();
-      btn(x, y, cw, 30, () => weaponAction(r, c));
     };
     cell(0, C0, 100, () => {
       if (!st.own) costText(w.cost, C0 + 90, y + 10);
@@ -3008,7 +3259,8 @@ function drawWeaponsTab() {
   }
   const w = WEAPONS[wRow - 1], st = save.weapons[w.id];
   drawText(w.name, PX + 160, 150, 3, w.col);
-  w.desc.forEach((t, i) => drawText(t, PX + 160, 186 + i * 18, 2, '#bcbcbc'));
+  w.desc.forEach((t, i) => drawText(t, PX + 160, 176 + i * 18, 2, '#bcbcbc'));
+  drawPreview();
   const dmg = v => v.toFixed(1), rate = v => (1 / v).toFixed(1) + '/S';
   const line = (label, val, next, y, on) => {
     drawText(label, PX + 20, y, 2, '#7c7c9c', 'left');
@@ -3017,13 +3269,13 @@ function drawWeaponsTab() {
   };
   const rNext = st.rate < UP_MAX ? rate(wCd(w.id, st.rate + 1)) : null;
   const pNext = st.pow < UP_MAX ? dmg(wDmg(w.id, st.pow + 1)) : null;
-  line('DAMAGE', dmg(wDmg(w.id)), pNext, 268, wCol === 2);
-  line('FIRE RATE', rate(wCd(w.id)), rNext, 292, wCol === 1);
-  line('POWER LV', st.pow + '/' + UP_MAX, null, 326);
-  line('RATE LV', st.rate + '/' + UP_MAX, null, 350);
+  line('DAMAGE', dmg(wDmg(w.id)), pNext, 376, wCol === 2);
+  line('FIRE RATE', rate(wCd(w.id)), rNext, 396, wCol === 1);
+  line('POWER LV', st.pow + '/' + UP_MAX, null, 420);
+  line('RATE LV', st.rate + '/' + UP_MAX, null, 440);
   const where = [0, 1, 2].filter(k => save.slotOpen[k] && save.slots[k] === w.id).map(k => SLOT_NAMES[k]);
   drawText(where.length ? 'EQUIPPED: ' + where.join(', ') : st.own ? 'NOT EQUIPPED' : 'NOT OWNED',
-           PX + 160, 392, 2, where.length ? '#7cf8fc' : '#7c7c9c');
+           PX + 160, 466, 2, where.length ? '#7cf8fc' : '#7c7c9c');
   const inSlot = save.slots[activeSlot] === w.id ? activeSlot : -1;
   let act;
   if (wCol === 0) act = !st.own ? 'SPACE TO BUY'
@@ -3031,10 +3283,91 @@ function drawWeaponsTab() {
     : 'SPACE TO EQUIP IN ' + SLOT_NAMES[activeSlot] + ' SLOT';
   else if (!st.own) act = 'BUY THIS WEAPON FIRST';
   else act = (st[wCol === 1 ? 'rate' : 'pow'] >= UP_MAX ? 'MAXED' : 'SPACE TO UPGRADE ' + (wCol === 1 ? 'FIRE RATE' : 'POWER'));
-  drawText(act, PX + 160, 420, 2, '#f8d878');
-  if (!st.own) { drawText('PRICE', PX + 110, 470, 3, '#bcbcbc', 'right'); costText(w.cost, PX + 250, 470, 3); }
-  else drawText('PICK A SLOT ABOVE TO CHANGE', PX + 160, 520, 2, '#5c5c7c');
-  if (st.own) drawText('WHERE WEAPONS GO', PX + 160, 538, 2, '#5c5c7c');
+  drawText(act, PX + 160, 490, 2, '#f8d878');
+  if (!st.own) { drawText('PRICE', PX + 110, 524, 3, '#bcbcbc', 'right'); costText(w.cost, PX + 250, 524, 3); }
+  else drawText('PICK A SLOT ABOVE TO CHANGE', PX + 160, 522, 2, '#5c5c7c');
+  if (st.own) drawText('WHERE WEAPONS GO', PX + 160, 540, 2, '#5c5c7c');
+}
+
+// ---- Weapon preview: a silent mini-range in the detail panel. It reuses the real fire,
+// hit and drawing code by temporarily swapping in its own bullets, targets and particles,
+// at the weapon's current upgrade level, in slow motion so each pattern is easy to read.
+const PV = { x: 616, y: 236, w: 288, h: 124, slow: 0.6 };
+let preview = null;
+function previewWorld(fn) {
+  const saved = [pBullets, enemies, arcs, particles, muted];
+  pBullets = preview.b; enemies = preview.e; arcs = preview.a; particles = preview.p; muted = true;
+  try { fn(); } finally {
+    preview.b = pBullets; preview.e = enemies; preview.a = arcs; preview.p = particles;
+    [pBullets, enemies, arcs, particles, muted] = saved;
+  }
+}
+function resetPreview(id) {
+  const spr = ETYPES.S.spr;
+  preview = { id, b: [], a: [], p: [], cd: 0.3, t: 0,
+    e: [0.2, 0.5, 0.8].map((f, i) => ({ type: 'S', x: PV.w * f, y: 26 + (i % 2) * 12, bx: PV.w * f, ph: i * 2,
+      w: spr.n.width, h: spr.n.height, hp: 1e9, maxHp: 1e9, flash: 0, alpha: 1, alive: true, spr, kc: ETYPES.S.kc })) };
+}
+function updatePreview(dt) {
+  const w = shopTab === 1 && wRow > 0 ? WEAPONS[wRow - 1] : null;
+  if (!w) { preview = null; return; }
+  if (!preview || preview.id !== w.id) resetPreview(w.id);
+  dt *= PV.slow;
+  const pv = preview, sx = PV.w / 2, sy = PV.h - 22;
+  pv.t += dt;
+  previewWorld(() => {
+    for (const e of enemies) { e.x = e.bx + Math.sin(pv.t * 1.3 + e.ph) * 18; if (e.flash > 0) e.flash -= dt; }
+    if ((pv.cd -= dt) <= 0) { fireWeapon(w.id, sx, sy - 10); pv.cd = wCd(w.id); }
+    for (let i = pBullets.length - 1; i >= 0; i--) {
+      const b = pBullets[i];
+      b.t += dt;
+      if (b.kind === 'wave') { b.y += b.vy * dt; b.x = b.x0 + Math.sin(b.t * 11) * 34 * b.side; }
+      else {
+        if (b.kind === 'flak' && b.t > 0.25) { flakBurst(b); pBullets.splice(i, 1); continue; }
+        if (b.kind === 'seeker') {
+          if (!b.target) b.target = nearestEnemy(b.x, b.y);
+          let ang = Math.atan2(b.vy, b.vx);
+          const sp = Math.min(560, Math.hypot(b.vx, b.vy) + 900 * dt);
+          if (b.target && b.t > 0.12) {
+            let d = Math.atan2(b.target.y - b.y, b.target.x - b.x) - ang;
+            d = Math.atan2(Math.sin(d), Math.cos(d));
+            ang += Math.max(-7 * dt, Math.min(7 * dt, d));
+          }
+          b.vx = Math.cos(ang) * sp; b.vy = Math.sin(ang) * sp;
+          if (b.t > 2) { pBullets.splice(i, 1); continue; }
+        }
+        b.x += b.vx * dt; b.y += b.vy * dt;
+        if (b.bounces > 0 && (b.x < 4 || b.x > PV.w - 4)) { b.bounces--; b.vx = -b.vx; b.x = Math.min(PV.w - 4, Math.max(4, b.x)); }
+      }
+      let gone = b.y < -40 || b.y > PV.h + 20 || b.x < -20 || b.x > PV.w + 20;
+      for (const e of enemies) {
+        if (gone || (b.hits && b.hits.includes(e)) || !overlap(b.x, b.y, b.w, b.h, e.x, e.y, e.w, e.h)) continue;
+        hitEnemy(e, b.dmg, b.x, b.y);
+        if (b.pierce > 0) { b.pierce--; b.hits.push(e); } else gone = true;
+      }
+      if (gone) pBullets.splice(i, 1);
+    }
+    for (let i = arcs.length - 1; i >= 0; i--) if ((arcs[i].t -= dt) <= 0) arcs.splice(i, 1);
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const q = particles[i];
+      q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= 0.97; q.vy *= 0.97;
+      if ((q.life -= dt) <= 0) particles.splice(i, 1);
+    }
+  });
+}
+function drawPreview() {
+  if (!preview) return;
+  box(PV.x - 4, PV.y - 4, PV.w + 8, PV.h + 8, '#05030f', '#2c2c48');
+  ctx.save();
+  ctx.beginPath(); ctx.rect(PV.x, PV.y, PV.w, PV.h); ctx.clip();
+  ctx.translate(PV.x, PV.y);
+  previewWorld(() => {
+    for (const e of enemies) blit(e.flash > 0 ? e.spr.w : e.spr.n, e.x, e.y);
+    drawPlayerShots();
+    drawParticles();
+  });
+  blit(shipSpr(), PV.w / 2, PV.h - 22);
+  ctx.restore();
 }
 
 function drawHistoryTab() {
@@ -3061,7 +3394,6 @@ function drawHistoryTab() {
     ctx.fillStyle = sel ? '#fcfcfc' : 'rgba(255,255,255,0.3)';
     ctx.fillRect(bx, base - bh, 22, 2);
     drawText(r.n, bx + 11, base + 8, 2, sel ? '#f8d878' : '#7c7c9c', 'center', false);
-    btn(bx - 4, top, 30, base - top + 20, () => { histSel = idx; play('select'); });
   }
   if (histStart > 0) drawText('<', PX + 10, base - 30, 2, '#bcbcbc');
   if (histStart + 10 < runs.length) drawText('>', PX + PW - 10, base - 30, 2, '#bcbcbc');
@@ -3158,8 +3490,9 @@ function devKey(c) {
       if (!devNeedsRun()) return true;
       const p = DEV_SPAWNS[dev.pick];
       if (p.boss !== undefined) spawnBoss(p.boss);
+      else if (ETYPES[p.k].station) spawnGroup({ form: 'solo', types: 'A', x: rand(200, W - 200), hoverY: 120, hover: 1e9, sway: 0, swayF: 0 });
       else if (ETYPES[p.k].heavy) spawnGroup({ form: 'solo', types: p.k, x: W / 2, hoverY: 130, hover: 12, sway: 140, swayF: 0.45 });
-      else spawnGroup({ form: 'v3', types: p.k.repeat(3), x: rand(250, 710), hoverY: rand(140, 220), hover: 5 });
+      else spawnGroup({ form: 'v3', types: p.k.repeat(3), x: rand(250, W - 250), hoverY: rand(140, 220), hover: 5 });
       devSay(p.name + ' SPAWNED'); return true;
     }
     case 'Digit0': dev.hitbox = !dev.hitbox; devSay('HITBOXES ' + (dev.hitbox ? 'ON' : 'OFF')); return true;
@@ -3240,7 +3573,8 @@ addEventListener('keydown', e => {
 
   if (e.code === 'KeyM') setMusic(!musicOn);
   if (e.code === 'KeyN' && !resetAsk) setSfx(!sfxOn);
-  if (e.code === 'KeyF' && !e.repeat && !resetAsk) { save.autoFire = !save.autoFire; play('select'); }
+  // Q toggles auto fire (in the hangar Q is 'previous tab' instead)
+  if (e.code === 'KeyQ' && !e.repeat && !resetAsk && state !== 'shop') { save.autoFire = !save.autoFire; play('select'); }
   if (e.code === 'Backquote' && !e.repeat) { cycleDev(); return; }
   if (dev.on && !e.repeat && !resetAsk && devKey(e.code)) return;
 
@@ -3274,7 +3608,7 @@ addEventListener('keydown', e => {
   if (paused && e.code === 'KeyH' && active) { quitToHangar(); return; }
   if ((e.code === 'KeyP' || e.code === 'Escape') && active) paused = !paused;
   if (e.code === 'KeyH' && state === 'title') openShop();
-  if ((e.code === 'KeyC' || e.code === 'KeyV') && !paused) useBomb();
+  if ((e.code === 'KeyF' || e.code === 'KeyC' || e.code === 'KeyV') && !paused) useBomb();
 
   if (e.code === 'Space' || e.code === 'Enter') {
     if (state === 'title') resetGame();
@@ -3283,23 +3617,6 @@ addEventListener('keydown', e => {
   }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
-// mouse: click anything in the hangar
-cv.addEventListener('mousedown', e => {
-  initAudio();
-  if (state !== 'shop' || resetAsk || acceptT > 0) return;
-  const r = cv.getBoundingClientRect();
-  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
-  for (let i = hits.length - 1; i >= 0; i--) {
-    const h = hits[i];
-    if (x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) { h.fn(); return; }
-  }
-});
-cv.addEventListener('mousemove', e => {
-  if (state !== 'shop') { cv.style.cursor = ''; return; }
-  const r = cv.getBoundingClientRect();
-  const x = (e.clientX - r.left) * W / r.width, y = (e.clientY - r.top) * H / r.height;
-  cv.style.cursor = hits.some(h => x >= h.x && x < h.x + h.w && y >= h.y && y < h.y + h.h) ? 'pointer' : '';
-});
 addEventListener('blur', () => {
   for (const k in keys) keys[k] = false;
   if (state === 'intro' || state === 'play' || state === 'cleared') paused = true;

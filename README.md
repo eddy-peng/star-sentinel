@@ -10,8 +10,8 @@ A retro pixel-art vertical space shooter that runs in the browser. It's a single
 | --- | --- |
 | Move | WASD / Arrow keys |
 | Fire | Space |
-| Bomb | C / V |
-| Auto fire | F |
+| Bomb | F |
+| Auto fire | Q |
 | Pause | P / Esc |
 | Music / SFX | M / N |
 | Hangar (from title, or while paused) | H |
