@@ -3,7 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Star Sentinel</title>
+<title>Star Sentinel – Retro Pixel Space Shooter</title>
+<meta name="description" content="Star Sentinel is a free retro pixel-art space shooter you play in your browser. Blast through 30 waves and giant bosses, collect stardust, upgrade 10 ships and 11 weapons in the hangar, and earn 20 badges.">
+<meta name="theme-color" content="#05030f">
+<!-- Link previews (Open Graph / Twitter). Social sites need absolute URLs: update these if the game is hosted elsewhere. -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Star Sentinel">
+<meta property="og:title" content="Star Sentinel – Retro Pixel Space Shooter">
+<meta property="og:description" content="A free retro pixel-art space shooter in your browser. 30 waves, giant bosses, 10 ships, 11 weapons and 20 badges to earn.">
+<meta property="og:url" content="https://eddy-peng.github.io/star-sentinel/">
+<meta property="og:image" content="https://eddy-peng.github.io/star-sentinel/og-image.jpg">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Star Sentinel title art: a pixel-art starfighter firing at an enemy formation beside the game logo.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Star Sentinel – Retro Pixel Space Shooter">
+<meta name="twitter:description" content="A free retro pixel-art space shooter in your browser. 30 waves, giant bosses, 10 ships, 11 weapons and 20 badges to earn.">
+<meta name="twitter:image" content="https://eddy-peng.github.io/star-sentinel/og-image.jpg">
+<meta name="twitter:image:alt" content="Star Sentinel title art: a pixel-art starfighter firing at an enemy formation beside the game logo.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13' shape-rendering='crispEdges'><rect width='13' height='13' rx='2' fill='%23000814'/><path fill='%23fcfcfc' d='M6 1h1v1h-1zM5 2h1v1h-1zM7 2h1v1h-1zM5 3h1v1h-1zM7 3h1v1h-1zM4 4h1v1h-1zM5 4h1v1h-1zM7 4h1v1h-1zM8 4h1v1h-1zM4 5h1v1h-1zM6 5h1v1h-1zM8 5h1v1h-1zM4 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM7 6h1v1h-1zM8 6h1v1h-1zM1 7h1v1h-1zM3 7h1v1h-1zM4 7h1v1h-1zM5 7h1v1h-1zM6 7h1v1h-1zM7 7h1v1h-1zM8 7h1v1h-1zM9 7h1v1h-1zM11 7h1v1h-1zM1 8h1v1h-1zM2 8h1v1h-1zM3 8h1v1h-1zM5 8h1v1h-1zM6 8h1v1h-1zM7 8h1v1h-1zM9 8h1v1h-1zM10 8h1v1h-1zM11 8h1v1h-1zM1 9h1v1h-1zM2 9h1v1h-1zM3 9h1v1h-1zM4 9h1v1h-1zM6 9h1v1h-1zM8 9h1v1h-1zM9 9h1v1h-1zM10 9h1v1h-1zM11 9h1v1h-1zM1 10h1v1h-1zM2 10h1v1h-1zM5 10h1v1h-1zM6 10h1v1h-1zM7 10h1v1h-1zM10 10h1v1h-1zM11 10h1v1h-1zM1 11h1v1h-1zM11 11h1v1h-1z'/><path fill='%233cbcfc' d='M6 2h1v1h-1zM6 3h1v1h-1zM6 4h1v1h-1z'/><path fill='%23bcbcbc' d='M5 5h1v1h-1zM7 5h1v1h-1zM4 8h1v1h-1zM8 8h1v1h-1zM5 11h1v1h-1zM7 11h1v1h-1z'/><path fill='%23f83800' d='M1 6h1v1h-1zM11 6h1v1h-1z'/><path fill='%230058f8' d='M5 9h1v1h-1zM7 9h1v1h-1z'/></svg>">
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
@@ -26,7 +44,7 @@ const fitWidth = () => Math.max(BASE_W, Math.min(MAX_W, Math.round(H * innerWidt
 let W = fitWidth();
 const cv = document.getElementById('c');
 cv.width = W;
-const ctx = cv.getContext('2d');
+let ctx = cv.getContext('2d');   // swapped briefly when drawing the share card offscreen
 ctx.imageSmoothingEnabled = false;
 
 function resize() {
@@ -52,7 +70,7 @@ const overlap = (x1, y1, w1, h1, x2, y2, w2, h2) =>
   Math.abs(x1 - x2) * 2 < w1 + w2 && Math.abs(y1 - y2) * 2 < h1 + h2;
 
 // ============================================================
-//  PIXEL FONT (3x5)
+//  PIXEL FONT (3x5, with wider M / N / V / W)
 // ============================================================
 const FONT = {
   A:'010101111101101', B:'110101110101110', C:'011100100100011', D:'110101101101110',
@@ -69,18 +87,36 @@ const FONT = {
   ':':'000010000010000', ',':'000000000010100', ' ':'000000000000000',
   '+':'000010111010000', '>':'100010001010100', '<':'001010100010001', '?':'110001010000010', '`':'100010000000000', '[':'110100100100110', ']':'011001001001011'
 };
+// M, N, V and W are unreadable at 3 pixels wide, so they get wider glyphs (rows of 4 or 5 pixels).
+const FONT_WIDE = {
+  V: ['10001', '10001', '10001', '01010', '00100'],
+  M: ['10001', '11011', '10101', '10001', '10001'],
+  W: ['10001', '10001', '10101', '11011', '10001'],
+  N: ['1001', '1101', '1011', '1001', '1001'],
+};
+const GLYPHS = {};
+for (const ch in FONT) GLYPHS[ch] = { w: 3, rows: [0, 1, 2, 3, 4].map(r => FONT[ch].slice(r * 3, r * 3 + 3)) };
+for (const ch in FONT_WIDE) GLYPHS[ch] = { w: FONT_WIDE[ch][0].length, rows: FONT_WIDE[ch] };
+// width in pixels of a string at scale sc (one pixel column of spacing between letters)
+function textW(t, sc) {
+  let w = 0;
+  for (const ch of String(t).toUpperCase()) w += ((GLYPHS[ch] || GLYPHS[' ']).w + 1) * sc;
+  return w ? w - sc : 0;
+}
 function drawText(str, x, y, sc, col, align = 'center', shadow = true) {
   str = String(str).toUpperCase();
-  const w = str.length * 4 * sc - sc;
+  const w = textW(str, sc);
   let sx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
   sx = Math.round(sx); y = Math.round(y);
   const paint = (ox, oy, c) => {
     ctx.fillStyle = c;
-    for (let n = 0; n < str.length; n++) {
-      const g = FONT[str[n]];
-      if (!g) continue;
-      for (let i = 0; i < 15; i++)
-        if (g[i] === '1') ctx.fillRect(ox + n * 4 * sc + (i % 3) * sc, oy + ((i / 3) | 0) * sc, sc, sc);
+    let cx = ox;
+    for (const ch of str) {
+      const g = GLYPHS[ch] || GLYPHS[' '];
+      g.rows.forEach((row, r) => {
+        for (let c = 0; c < g.w; c++) if (row[c] === '1') ctx.fillRect(cx + c * sc, oy + r * sc, sc, sc);
+      });
+      cx += (g.w + 1) * sc;
     }
   };
   if (shadow) paint(sx + sc, y + sc, '#000');
@@ -1162,8 +1198,8 @@ const SHIP_MAX = { hull: 9, speed: 320, magnet: 220 };
 const WEAPONS = [
   { id: 'pulse',  name: 'PULSE CANNON',    col: '#f8d878', dmg: 1,   cd: 0.45, cost: 0,
     desc: ['A RELIABLE SINGLE BOLT.'] },
-  { id: 'ricochet', name: 'RICOCHET',      col: '#fc74b4', dmg: 0.8, cd: 0.5,  cost: 100, tier: 0.5,
-    desc: ['TWO ANGLED BOLTS THAT BOUNCE', 'OFF THE SIDES OF THE SCREEN.'] },
+  { id: 'ricochet', name: 'RICOCHET',      col: '#fc74b4', dmg: 1,   cd: 0.5,  cost: 100, tier: 0.5,
+    desc: ['A STRAIGHT BOLT THAT BOUNCES', 'OFF THE TOP AND BOTTOM EDGES.', 'MORE POWER, MORE BOUNCES.'] },
   { id: 'vulcan', name: 'VULCAN',          col: '#fca044', dmg: 0.4, cd: 0.11, cost: 200,
     desc: ['RAPID-FIRE ROUNDS WITH', 'A LITTLE SCATTER.'] },
   { id: 'twin',   name: 'TWIN CANNON',     col: '#58d854', dmg: 1,   cd: 0.5,  cost: 350,
@@ -1186,6 +1222,15 @@ const WEAPONS = [
 let tierN = 0;   // price tier drives upgrade costs; weapons without an explicit tier count up from 0
 const WMAP = Object.fromEntries(WEAPONS.map(w => [w.id, { ...w, tier: w.tier ?? tierN++ }]));
 const UP_MAX = 10;
+const ricBounces = (lv = save.weapons.ricochet.pow) => 1 + Math.floor(lv * 2 / 5);   // power 0 = 1 bounce, 10 = 5
+// Ricochet bolts bounce off the top and bottom edges of a w x h field until they run out of bounces.
+function bounceBolt(b, h) {
+  if (!(b.bounces > 0)) return;
+  const hitTop = b.y < 4 && b.vy < 0, hitBottom = b.y > h - 4 && b.vy > 0;
+  if (!hitTop && !hitBottom) return;
+  b.bounces--; b.vy = -b.vy; b.y = hitTop ? 4 : h - 4;
+  burst(b.x, b.y, 4, 50, ['#fc74b4', '#fcfcfc'], 2, 0.2);
+}
 const SLOT_COST = [300, 900];                  // 1st and 2nd side slot
 const SLOT_NAMES = ['LEFT', 'MIDDLE', 'RIGHT'];
 const wDmg = (id, lv = save.weapons[id].pow) => WMAP[id].dmg * (1 + 0.15 * lv);   // lv 10 = 2.5x damage
@@ -1242,11 +1287,205 @@ const freshSave = () => ({
   mods: Object.fromEntries(MODULES.map(m => [m.id, { own: false, lv: 0 }])),
   modSlots: [null, null, null], modOpen: [true, false, false],
   runs: [], runCount: 0, autoFire: true,
+  badges: {},                   // badge id -> time it was earned
 });
 let save = freshSave();
 // Clear anything older versions of the game stored in this browser.
 try { localStorage.removeItem('starSentinelSave'); localStorage.removeItem('starSentinelBest'); } catch (e) {}
 
+// ---- Save files: export progress to a .json file (hangar, X) and load it back (title screen, I).
+const SAVE_FORMAT = 'star-sentinel-save', SAVE_VERSION = 1;
+let titleMsg = null, titleMsgT = 0;
+function titleMessage(text, col) { titleMsg = { text, col }; titleMsgT = 2.5; }
+
+function exportSave() {
+  const data = { format: SAVE_FORMAT, version: SAVE_VERSION, exported: new Date().toISOString(), best, save };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'star-sentinel-save-' + new Date().toISOString().slice(0, 10) + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// Rebuild a save from untrusted file data: start from a fresh save and copy over only
+// fields with the right shape, clamped to valid ranges. Returns null if it isn't a save file.
+function sanitizeSave(raw) {
+  if (!raw || typeof raw !== 'object' || raw.format !== SAVE_FORMAT || !raw.save || typeof raw.save !== 'object') return null;
+  const src = raw.save, s = freshSave();
+  const int = (v, lo, hi, d) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.floor(v))) : d;
+  const boolArr = (v, n, d) => Array.isArray(v) && v.length === n ? v.map(Boolean) : d;
+  s.dust = int(src.dust, 0, 1e9, 0);
+  s.owned = boolArr(src.owned, SHIPS.length, s.owned);
+  s.owned[0] = true;
+  s.ship = int(src.ship, 0, SHIPS.length - 1, 0);
+  if (!s.owned[s.ship]) s.ship = 0;
+  for (const w of WEAPONS) {
+    const v = src.weapons && src.weapons[w.id];
+    if (!v || typeof v !== 'object') continue;
+    s.weapons[w.id] = { own: w.cost === 0 || !!v.own, rate: int(v.rate, 0, UP_MAX, 0), pow: int(v.pow, 0, UP_MAX, 0) };
+  }
+  s.slotOpen = boolArr(src.slotOpen, 3, s.slotOpen);
+  s.slotOpen[1] = true;
+  if (Array.isArray(src.slots) && src.slots.length === 3)
+    s.slots = src.slots.map((id, i) => s.slotOpen[i] && WMAP[id] && s.weapons[id].own ? id : null);
+  if (!s.slots[1]) s.slots[1] = 'pulse';
+  for (const m of MODULES) {
+    const v = src.mods && src.mods[m.id];
+    if (!v || typeof v !== 'object' || !v.own) continue;
+    s.mods[m.id] = { own: true, lv: int(v.lv, 1, MOD_MAX, 1) };
+  }
+  s.modOpen = boolArr(src.modOpen, 3, s.modOpen);
+  s.modOpen[0] = true;
+  if (Array.isArray(src.modSlots) && src.modSlots.length === 3) {
+    const seen = new Set();
+    s.modSlots = src.modSlots.map((id, i) => {
+      if (!s.modOpen[i] || !MMAP[id] || !s.mods[id].own || seen.has(id)) return null;
+      seen.add(id); return id;
+    });
+  }
+  if (Array.isArray(src.runs))
+    s.runs = src.runs.filter(r => r && typeof r === 'object').slice(-50).map(r => ({
+      n: int(r.n, 0, 1e9, 0), s: int(r.s, 0, 1e12, 0), w: int(r.w, 1, MAX_WAVES, 1),
+      d: int(r.d, 0, 1e9, 0), sh: int(r.sh, 0, SHIPS.length - 1, 0), t: int(r.t, 0, 1e15, 0),
+    }));
+  s.runCount = Math.max(int(src.runCount, 0, 1e9, 0), s.runs.length ? s.runs[s.runs.length - 1].n : 0);
+  if (typeof src.autoFire === 'boolean') s.autoFire = src.autoFire;
+  if (src.badges && typeof src.badges === 'object')
+    for (const b of BADGES) if (src.badges[b.id] !== undefined) s.badges[b.id] = int(src.badges[b.id], 0, 1e15, 0);
+  return { save: s, best: int(raw.best, 0, 1e12, 0) };
+}
+
+const saveInput = document.createElement('input');
+saveInput.type = 'file';
+saveInput.accept = '.json,application/json';
+saveInput.style.display = 'none';
+document.body.appendChild(saveInput);
+saveInput.addEventListener('change', () => {
+  const f = saveInput.files[0];
+  saveInput.value = '';
+  if (!f) return;
+  if (f.size > 1e6) { titleMessage('THAT FILE IS TOO BIG TO BE A SAVE', '#f83800'); play('deny'); return; }
+  f.text().then(txt => {
+    let res = null;
+    try { res = sanitizeSave(JSON.parse(txt)); } catch (e) {}
+    if (!res) { titleMessage('NOT A VALID STAR SENTINEL SAVE', '#f83800'); play('deny'); return; }
+    save = res.save; best = res.best; newBest = false;
+    titleMessage('SAVE LOADED: ' + save.dust + ' STARDUST', '#58d854');
+    play('select');
+  }, () => { titleMessage('COULD NOT READ THAT FILE', '#f83800'); play('deny'); });
+});
+function importSave() { saveInput.click(); }
+
+// ---- Badges: achievements earned during runs (and a few in the hangar). Each one is a round medal
+// in its colour with a 7x7 white glyph. Earning one pops a toast in the bottom-right for 2 seconds.
+const BADGES = [
+  { id: 'first_blood',  name: 'FIRST BLOOD',    desc: 'DESTROY YOUR FIRST ENEMY',        col: '#f83800', run: true, test: () => rs.kills >= 1,
+    g: ['...1...', '...1...', '.......', '11.1.11', '.......', '...1...', '...1...'] },
+  { id: 'centurion',    name: 'CENTURION',      desc: 'DESTROY 100 ENEMIES IN ONE RUN',  col: '#e45c10', run: true, test: () => rs.kills >= 100,
+    g: ['1.....1', '.1...1.', '..1.1..', '...1...', '..1.1..', '11...11', '11...11'] },
+  { id: 'exterminator', name: 'EXTERMINATOR',   desc: 'DESTROY 300 ENEMIES IN ONE RUN',  col: '#940084', run: true, test: () => rs.kills >= 300,
+    g: ['1..1..1', '.1.1.1.', '..111..', '1111111', '..111..', '.1.1.1.', '1..1..1'] },
+  { id: 'boss_breaker', name: 'BOSS BREAKER',   desc: 'DEFEAT A BOSS',                   col: '#a80020', run: true, test: () => rs.bosses >= 1,
+    g: ['.11111.', '1111111', '1..1..1', '1111111', '.11.11.', '.11111.', '.1.1.1.'] },
+  { id: 'boss_hunter',  name: 'BOSS HUNTER',    desc: 'DEFEAT 3 BOSSES IN ONE RUN',      col: '#9c9cb4', run: true, test: () => rs.bosses >= 3,
+    g: ['1111111', '1.111.1', '1.111.1', '.11111.', '..111..', '...1...', '.11111.'] },
+  { id: 'wave10',       name: 'ROOKIE NO MORE', desc: 'REACH WAVE 10',                   col: '#58d854', run: true, test: () => waveIdx >= 9,
+    g: ['...1...', '..111..', '.11.11.', '11...11', '...1...', '..111..', '.11.11.'] },
+  { id: 'wave20',       name: 'DEEP SPACE',     desc: 'REACH WAVE 20',                   col: '#0058f8', run: true, test: () => waveIdx >= 19,
+    g: ['..111..', '.11111.', '1111111', '.......', '1111111', '.11111.', '..111..'] },
+  { id: 'sentinel',     name: 'SENTINEL',       desc: 'CLEAR ALL 30 WAVES',              col: '#e8a800', run: true, test: () => rs.won,
+    g: ['...1...', '...1...', '1111111', '.11111.', '..111..', '.11.11.', '.1...1.'] },
+  { id: 'untouchable',  name: 'UNTOUCHABLE',    desc: 'CLEAR 5 WAVES IN A ROW UNHIT',    col: '#3cbcfc', run: true, test: () => rs.cleanStreak >= 5,
+    g: ['1111111', '1.....1', '1..1..1', '1.111.1', '.1.1.1.', '..1.1..', '...1...'] },
+  { id: 'last_stand',   name: 'LAST STAND',     desc: 'CLEAR A WAVE ON YOUR LAST HEART', col: '#fc74b4', run: true, test: () => rs.lastStand,
+    g: ['.11.11.', '1111111', '1111111', '1111111', '.11111.', '..111..', '...1...'] },
+  { id: 'slipstream',   name: 'SLIPSTREAM',     desc: 'PULL OFF A PERFECT DODGE',        col: '#fca044', run: true, test: () => rs.perfects >= 1,
+    g: ['...111.', '..111..', '.111...', '1111111', '...111.', '..111..', '.11....'] },
+  { id: 'bombardier',   name: 'BOMBARDIER',     desc: 'DESTROY 15 SHIPS WITH ONE BOMB',  col: '#c83800', run: true, test: () => rs.bombBest >= 15,
+    g: ['.....1.', '....1.1', '..111..', '.11111.', '.11111.', '.11111.', '..111..'] },
+  { id: 'collector',    name: 'COLLECTOR',      desc: 'COLLECT 500 STARDUST IN ONE RUN', col: '#00a8a8', run: true, test: () => runDust >= 500,
+    g: ['..111..', '.1.1.1.', '1111111', '.11111.', '..111..', '...1...', '.......'] },
+  { id: 'sharpshooter', name: 'SHARPSHOOTER',   desc: 'SCORE 10000 IN ONE RUN',          col: '#00a800', run: true, test: () => score >= 10000,
+    g: ['.11111.', '1.....1', '1.111.1', '1.1.1.1', '1.111.1', '1.....1', '.11111.'] },
+  { id: 'ace',          name: 'ACE',            desc: 'SCORE 50000 IN ONE RUN',          col: '#7c7cfc', run: true, test: () => score >= 50000,
+    g: ['1.....1', '11...11', '111.111', '1111111', '..111..', '..1.1..', '.......'] },
+  { id: 'legend',       name: 'LEGEND',         desc: 'SCORE 150000 IN ONE RUN',         col: '#d800cc', run: true, test: () => score >= 150000,
+    g: ['.......', '1..1..1', '11.1.11', '1111111', '1.1.1.1', '1111111', '.......'] },
+  { id: 'hoarder',      name: 'HOARDER',        desc: 'BANK 10000 STARDUST',             col: '#5c5ca4', test: () => save.dust >= 10000,
+    g: ['.11111.', '1111111', '.11111.', '1111111', '.11111.', '1111111', '.11111.'] },
+  { id: 'fleet',        name: 'FLEET ADMIRAL',  desc: 'OWN ALL 10 SHIPS',                col: '#5c94b0', test: () => save.owned.every(Boolean),
+    g: ['...1...', '..111..', '..111..', '.11111.', '1111111', '11.1.11', '1.....1'] },
+  { id: 'arsenal',      name: 'ARSENAL',        desc: 'OWN EVERY WEAPON',                col: '#c49470', test: () => WEAPONS.every(w => save.weapons[w.id].own),
+    g: ['.1.1.1.', '.1.1.1.', '.1.1.1.', '.1.1.1.', '.......', '.1.1.1.', '.......'] },
+  { id: 'overcharged',  name: 'OVERCHARGED',    desc: 'MAX A WEAPON: FIRE RATE + POWER', col: '#a8a800',
+    test: () => WEAPONS.some(w => save.weapons[w.id].rate >= UP_MAX && save.weapons[w.id].pow >= UP_MAX),
+    g: ['...1...', '..111..', '.11111.', '1111111', '..111..', '..111..', '..111..'] },
+];
+const BADGE_COLS = 5;
+// per-run counters the badge tests read; reset at the start of every run
+const freshRunStats = () => ({ kills: 0, bosses: 0, perfects: 0, bombBest: 0, cleanStreak: 0, hitThisWave: false, lastStand: false, won: false });
+let rs = freshRunStats();
+let badgeQueue = [], badgeToast = null, badgeSel = 0, histFocus = 0;   // histFocus: 0 run chart, 1 badge wall
+const BADGE_TOAST_TIME = 2;
+const RUN_STATES = ['intro', 'play', 'cleared', 'ending', 'gameover'];
+const badgeCount = () => BADGES.filter(b => save.badges[b.id]).length;
+
+function checkBadges() {
+  const inRunNow = player && RUN_STATES.includes(state);
+  for (const b of BADGES) {
+    if (save.badges[b.id] || (b.run && !inRunNow) || !b.test()) continue;
+    save.badges[b.id] = Date.now();
+    badgeQueue.push(b);
+  }
+}
+function updateBadgeToast(dt) {
+  if (!badgeToast && badgeQueue.length) { badgeToast = { b: badgeQueue.shift(), t: 0 }; play('powerUp'); }
+  if (badgeToast && (badgeToast.t += dt) >= BADGE_TOAST_TIME) badgeToast = null;
+}
+function onWaveCleared() {
+  rs.cleanStreak = rs.hitThisWave ? 0 : rs.cleanStreak + 1;
+  rs.hitThisWave = false;
+  if (player.lives === 1) rs.lastStand = true;
+}
+
+const mixHex = (h, to, f) => '#' + hexRGB(h).map((v, i) => Math.round(v + (to[i] - v) * f).toString(16).padStart(2, '0')).join('');
+// 13x13 medal: dark rim, lit top-left, shaded bottom-right, glyph with a drop shadow.
+function badgeSprite(b, lit) {
+  const key = lit ? '_on' : '_off';
+  if (b[key]) return b[key];
+  const S = 3, N = 13, c = document.createElement('canvas');
+  c.width = c.height = N * S;
+  const g = c.getContext('2d');
+  const rim = lit ? mixHex(b.col, [0, 0, 0], 0.6) : '#2c2c48';
+  const fill = lit ? b.col : '#14122a', hi = lit ? mixHex(b.col, [252, 252, 252], 0.4) : '#1c1a36';
+  const shade = lit ? mixHex(b.col, [0, 0, 0], 0.25) : '#100e22';
+  const px = (x, y, col) => { g.fillStyle = col; g.fillRect(x * S, y * S, S, S); };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = x - 6, dy = y - 6, d = Math.hypot(dx, dy);
+    if (d > 6.5) continue;
+    px(x, y, d > 5.4 ? rim : dx + dy < -5 ? hi : dx + dy > 5 ? shade : fill);
+  }
+  b.g.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch !== '1') return;
+    if (lit && b.g[y + 1]?.[x] !== '1') px(x + 3, y + 4, rim);
+  }));
+  b.g.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '1') px(x + 3, y + 3, lit ? '#fcfcfc' : '#34345a'); }));
+  return (b[key] = c);
+}
+function drawBadgeToast() {
+  if (!badgeToast) return;
+  const { b, t } = badgeToast, w = 300, h = 60;
+  const inF = Math.min(1, t / 0.18), outF = Math.max(0, (t - (BADGE_TOAST_TIME - 0.22)) / 0.22);
+  const x = Math.round(W - w - 12 + (1 - inF * (2 - inF)) * (w + 20) + outF * outF * (w + 20)), y = H - h - 52;
+  box(x, y, w, h, '#0c0a1c', b.col);
+  ctx.fillStyle = mixHex(b.col, [0, 0, 0], 0.5); ctx.fillRect(x + 2, y + h - 6, w - 4, 4);
+  blit(badgeSprite(b, true), x + 34, y + h / 2 - 1);
+  drawText('BADGE UNLOCKED', x + 64, y + 12, 2, '#f8d878', 'left');
+  drawText(b.name, x + 64, y + 30, 3, '#fcfcfc', 'left');
+}
 // ============================================================
 //  GAME STATE
 // ============================================================
@@ -1541,6 +1780,7 @@ function resetGame() {
   waveIdx = 0;
   score = 0; newBest = false;
   runDust = 0; dust = []; pickups = []; bombFx = null; earth = null;
+  rs = freshRunStats();
   paused = false;
   enemies = []; groups = []; bosses = []; pBullets = []; eBullets = []; rockets = []; particles = []; popups = []; arcs = [];
   startMusic();
@@ -2021,6 +2261,7 @@ function bossEscaped(b) {
 }
 function bossDestroyed(b) {
   b.dying = BOSS_DEATH_TIME; b.boomT = 0;     // set first: parts killed below don't drop pickups
+  rs.bosses++;
   for (const p of b.parts) if (p.alive) killEnemy(p);
   for (let k = 0; k < 6; k++)
     burst(b.x + rand(-120, 120), b.y + rand(-40, 60), 40, 240, FIRE_COLS.concat(b.def.kc), 4, 1.4);
@@ -2066,6 +2307,7 @@ const GEM_BIG_COLS = ['#d800cc', '#fc74b4', '#fcfcfc'];
 function killEnemy(e) {
   if (!e.alive) return;
   removeEnemy(e);
+  rs.kills++;
   score += e.pts;
   const big = e.heavy, core = e.part === 'core';
   popups.push({ x: e.x, y: e.y - 6, t: big ? 1.6 : 0.9, text: '+' + e.pts, col: e.pts <= 100 ? '#fcfcfc' : '#f8d878' });
@@ -2135,7 +2377,7 @@ function useBomb() {
   if (player.bombs <= 0) { play('deny'); return; }
   if (player.cloak > 0) breakCloak();
   player.bombs--;
-  bombFx = { x: player.x, y: player.y, r: 0, hit: new Set() };
+  bombFx = { x: player.x, y: player.y, r: 0, hit: new Set(), kills: 0 };
   player.inv = Math.max(player.inv, 1.2);
   flashScreen(0.45);
   shake = Math.max(shake, 0.6);
@@ -2157,6 +2399,7 @@ function updateBomb(dt) {
     if (e.boss || !e.alive || !inR(e.x, e.y)) continue;
     if (e.x < -e.w / 2 || e.x > W + e.w / 2 || e.y < -e.h / 2 || e.y > H + e.h / 2) continue;   // only what's on screen
     killEnemy(e);
+    rs.bombBest = Math.max(rs.bombBest, ++fx.kills);
   }
   for (const b of bosses.slice()) {
     if (b.dying !== undefined || fx.hit.has(b) || !inR(b.x, b.y)) continue;
@@ -2221,6 +2464,7 @@ function updateDust(dt) {
 
 function damagePlayer(n) {
   if (dev.on && dev.god) { player.inv = 0.3; return; }
+  rs.hitThisWave = true;
   if (player.shield > 0) {           // the shield takes the whole hit
     player.shield--;
     player.shieldT = modStat('shield').recharge;
@@ -2250,6 +2494,7 @@ function damagePlayer(n) {
 function endRun(win = false) {
   state = 'gameover';
   victory = win;
+  if (win) rs.won = true;
   if (win) stopMusic();
   acceptT = 0.8;
   recordRun();
@@ -2300,6 +2545,7 @@ function openShop() {
   if (!save.slotOpen[activeSlot]) activeSlot = 1;
   histSel = save.runs.length - 1;
   histStart = Math.max(0, save.runs.length - 10);
+  if (!save.runs.length) histFocus = 1;
 }
 function shopMessage(text, col) { shopMsg = { text, col }; shopMsgT = 1.8; }
 function flash(key) { flashKey = key; shopFlashT = 0.35; }
@@ -2440,7 +2686,16 @@ function shopNav(dx, dy) {
   } else if (shopTab === 2) {
     mRow = (mRow + dy + MODULES.length + 1) % (MODULES.length + 1);
     mCol = mRow === 0 ? (mCol + dx + 3) % 3 : (Math.min(mCol, 1) + dx + 2) % 2;
-  } else if (dx) moveHist(dx);
+  } else if (histFocus === 0) {
+    // run chart: left/right picks a run; moving right past the last run (or up/down) goes to the badge wall
+    if (dy || (dx > 0 && histSel >= save.runs.length - 1)) histFocus = 1;
+    else if (dx) moveHist(dx);
+  } else {
+    const c = badgeSel % BADGE_COLS, r = (badgeSel / BADGE_COLS) | 0, rows = Math.ceil(BADGES.length / BADGE_COLS);
+    if (dx < 0 && c === 0) { if (save.runs.length) histFocus = 0; return; }
+    const nc = Math.max(0, Math.min(BADGE_COLS - 1, c + dx)), nr = (r + dy + rows) % rows;
+    badgeSel = Math.min(BADGES.length - 1, nr * BADGE_COLS + nc);
+  }
 }
 function setTab(t) { shopTab = (t + TABS.length) % TABS.length; play('select'); }
 function moveHist(d) {
@@ -2457,6 +2712,8 @@ function moveHist(d) {
 // ============================================================
 function update(dt) {
   time += dt;
+  checkBadges();
+  updateBadgeToast(dt);
   const running = player && !player.dead && (state === 'intro' || state === 'play' || state === 'cleared');
   const bgTarget = running ? 1 + Math.min(waveIdx, MAX_WAVES - 1) * 0.18 : 1;
   bgMul += (bgTarget - bgMul) * Math.min(1, dt * 0.7);
@@ -2486,6 +2743,7 @@ function update(dt) {
   if (acceptT > 0) acceptT -= dt;
   if (dustPulse > 0) dustPulse -= dt;
   if (shopMsgT > 0) shopMsgT -= dt;
+  if (titleMsgT > 0) titleMsgT -= dt;
   if (shopFlashT > 0) shopFlashT -= dt;
 
   if (state === 'shop') updatePreview(dt);
@@ -2515,6 +2773,7 @@ function update(dt) {
              (!fort || fort.bossSpawned)) {
     state = 'cleared';
     stateT = 1.4;
+    onWaveCleared();
     for (const b of eBullets) burst(b.x, b.y, 3, 40, ['#f83800', '#fca044'], 2, 0.3);
     for (const r of rockets) burst(r.x, r.y, 8, 80, FIRE_COLS, 2, 0.4);
     eBullets = []; rockets = [];
@@ -2578,6 +2837,7 @@ function updateModules(dt) {
     // a shot slipping right past you mid-roll = perfect dodge
     if (!player.perfect && eBullets.some(b => Math.abs(b.x - player.x) < 30 && Math.abs(b.y - player.y) < 30)) {
       player.perfect = true;
+      rs.perfects++;
       player.dodgeCd = 0;
       score += 100;
       popups.push({ x: player.x, y: player.y - 34, t: 1.1, text: 'PERFECT DODGE +100', col: '#fca044' });
@@ -2636,8 +2896,8 @@ function fireWeapon(id, x, y) {
   switch (id) {
     case 'pulse':
       pb(); return 'shoot';
-    case 'ricochet':   // angled bolts that bounce off the side walls twice
-      for (const side of [-1, 1]) pb({ vx: side * 420, vy: -400, w: 6, h: 6, bounces: 2 });
+    case 'ricochet':   // straight bolt that bounces between the top and bottom edges
+      pb({ vy: -560, w: 6, h: 6, bounces: ricBounces() });
       return 'shoot';
     case 'vulcan':
       pb({ vx: rand(-40, 40), vy: -640, w: 3, h: 8 }); return 'shoot';
@@ -3238,10 +3498,7 @@ function updateProjectiles(dt) {
     }
     b.x += b.vx * dt;
     b.y += b.vy * dt;
-    if (b.bounces > 0 && (b.x < 4 || b.x > W - 4)) {
-      b.bounces--; b.vx = -b.vx; b.x = Math.min(W - 4, Math.max(4, b.x));
-      burst(b.x, b.y, 4, 50, ['#fc74b4', '#fcfcfc'], 2, 0.2);
-    }
+    bounceBolt(b, H);
     if (b.y < -24 || b.y > H + 12 || b.x < -12 || b.x > W + 12) pBullets.splice(i, 1);
   }
   for (let i = eBullets.length - 1; i >= 0; i--) {
@@ -3409,6 +3666,7 @@ function draw() {
     ctx.save(); ctx.translate((realW - BASE_W) / 2, 0); W = BASE_W;
     try { drawShop(); drawParticles(); } finally { W = realW; ctx.restore(); }
     drawAudioIcons();
+    drawBadgeToast();
     drawDev();
     return;
   }
@@ -3462,6 +3720,7 @@ function draw() {
     drawText('R  RESET PROGRESS', W / 2, 418, 2, '#f83800');
     if (resetAsk) drawResetPrompt(true);
   }
+  drawBadgeToast();
   drawDev();
 }
 
@@ -3858,6 +4117,7 @@ function drawTitle() {
     ['AUTO FIRE', 'Q'],
     ['DODGE / CLOAK', 'SHIFT / E'],
     ['HANGAR', 'H'],
+    ['LOAD SAVE FILE', 'I'],
     ['DEV MODE', '`'],
   ];
   lines.forEach(([a, b], i) => {
@@ -3867,11 +4127,11 @@ function drawTitle() {
 
   if (blink()) drawText('PRESS SPACE TO START', W / 2, 530, 3, '#fcfcfc');
   if (best > 0) drawText('BEST ' + best, W / 2, 575, 2, '#f8d878');
+  if (titleMsgT > 0 && titleMsg) drawText(titleMsg.text, W / 2, 600, 2, titleMsg.col);
   drawText('VIBED BY EDDY', 12, H - 16, 2, '#7c7c9c', 'left');
   drawAudioIcons();
 }
 
-const textW = (t, sc) => String(t).length * 4 * sc - sc;
 function costText(cost, rx, y, sc = 2) {   // right-aligned stardust price with gem icon
   const t = String(cost);
   drawText(t, rx, y, sc, save.dust >= cost ? '#7cf8fc' : '#f83800', 'right');
@@ -3918,8 +4178,8 @@ function drawShop() {
   else drawHistoryTab();
 
   if (shopMsgT > 0 && shopMsg) drawText(shopMsg.text, W / 2, 586, 3, shopMsg.col);
-  const hint = shopTab === 3 ? 'LEFT/RIGHT SELECT RUN' : 'ARROWS MOVE  SPACE BUY/SELECT';
-  drawText(hint + '  TAB/Q/E TABS  L LAUNCH  R RESET  T/ESC TITLE', W / 2, 618, 2, '#7c7c9c');
+  const hint = shopTab === 3 ? 'ARROWS SELECT  C SAVE IMAGE' : 'ARROWS MOVE  SPACE BUY/SELECT';
+  drawText(hint + '  TAB/Q/E TABS  L LAUNCH  X EXPORT SAVE  R RESET  T/ESC TITLE', W / 2, 618, 2, '#7c7c9c');
   if (resetAsk) drawResetPrompt(false);
 }
 
@@ -4155,10 +4415,15 @@ function drawWeaponsTab() {
   };
   const rNext = st.rate < UP_MAX ? rate(wCd(w.id, st.rate + 1)) : null;
   const pNext = st.pow < UP_MAX ? dmg(wDmg(w.id, st.pow + 1)) : null;
+  const ric = w.id === 'ricochet', gap = ric ? 18 : 20;   // ricochet adds a BOUNCES row
   line('DAMAGE', dmg(wDmg(w.id)), pNext, 376, wCol === 2);
-  line('FIRE RATE', rate(wCd(w.id)), rNext, 396, wCol === 1);
-  line('POWER LV', st.pow + '/' + UP_MAX, null, 420);
-  line('RATE LV', st.rate + '/' + UP_MAX, null, 440);
+  line('FIRE RATE', rate(wCd(w.id)), rNext, 376 + gap, wCol === 1);
+  if (ric) {
+    const bn = ricBounces(st.pow), bNext = st.pow < UP_MAX ? ricBounces(st.pow + 1) : null;
+    line('BOUNCES', bn, bNext !== null && bNext !== bn ? bNext : null, 376 + gap * 2, wCol === 2);
+  }
+  line('POWER LV', st.pow + '/' + UP_MAX, null, ric ? 376 + gap * 3 + 2 : 420);
+  line('RATE LV', st.rate + '/' + UP_MAX, null, ric ? 376 + gap * 4 + 2 : 440);
   const where = [0, 1, 2].filter(k => save.slotOpen[k] && save.slots[k] === w.id).map(k => SLOT_NAMES[k]);
   drawText(where.length ? 'EQUIPPED: ' + where.join(', ') : st.own ? 'NOT EQUIPPED' : 'NOT OWNED',
            PX + 160, 466, 2, where.length ? '#7cf8fc' : '#7c7c9c');
@@ -4223,7 +4488,7 @@ function updatePreview(dt) {
           if (b.t > 2) { pBullets.splice(i, 1); continue; }
         }
         b.x += b.vx * dt; b.y += b.vy * dt;
-        if (b.bounces > 0 && (b.x < 4 || b.x > PV.w - 4)) { b.bounces--; b.vx = -b.vx; b.x = Math.min(PV.w - 4, Math.max(4, b.x)); }
+        bounceBolt(b, PV.h);
       }
       let gone = b.y < -40 || b.y > PV.h + 20 || b.x < -20 || b.x > PV.w + 20;
       for (const e of enemies) {
@@ -4257,14 +4522,15 @@ function drawPreview() {
 }
 
 function drawHistoryTab() {
-  const PX = W / 2 - 190, PY = 140, PW = 380, PH = 420;
-  box(PX, PY, PW, PH, '#0c0a1c', '#3c3c64');
+  drawBadgeWall(496, 140, 424, 420);
+  const PX = 40, PY = 140, PW = 440, PH = 420;
+  box(PX, PY, PW, PH, '#0c0a1c', histFocus === 0 ? '#5c5ca4' : '#3c3c64');
   drawText('RUN HISTORY', PX + PW / 2, PY + 14, 3, '#fcfcfc');
   const runs = save.runs;
   if (!runs.length) { drawText('NO RUNS YET', PX + PW / 2, PY + 180, 3, '#5c5c7c'); return; }
   const maxS = Math.max(1, ...runs.map(r => r.s));
   const base = PY + 270, top = PY + 80, chH = base - top;
-  const slot = 34, cx0 = PX + 20, cw = slot * 10;
+  const slot = 40, cx0 = PX + 20, cw = slot * 10;
   ctx.fillStyle = '#2c6c3c';
   for (let x = cx0; x < cx0 + cw; x += 8) ctx.fillRect(x, top, 4, 2);
   drawText('BEST ' + maxS, cx0 + cw, top - 16, 2, '#58d854', 'right');
@@ -4274,12 +4540,12 @@ function drawHistoryTab() {
     if (idx >= runs.length) break;
     const r = runs[idx], sel = idx === histSel;
     const bh = Math.max(2, Math.round(r.s / maxS * chH));
-    const bx = cx0 + k * slot + 6;
+    const bx = cx0 + k * slot + 7;
     ctx.fillStyle = sel ? '#f8d878' : r.s === maxS ? '#58d854' : '#5c5ca4';
-    ctx.fillRect(bx, base - bh, 22, bh);
+    ctx.fillRect(bx, base - bh, 26, bh);
     ctx.fillStyle = sel ? '#fcfcfc' : 'rgba(255,255,255,0.3)';
-    ctx.fillRect(bx, base - bh, 22, 2);
-    drawText(r.n, bx + 11, base + 8, 2, sel ? '#f8d878' : '#7c7c9c', 'center', false);
+    ctx.fillRect(bx, base - bh, 26, 2);
+    drawText(r.n, bx + 13, base + 8, 2, sel ? '#f8d878' : '#7c7c9c', 'center', false);
   }
   if (histStart > 0) drawText('<', PX + 10, base - 30, 2, '#bcbcbc');
   if (histStart + 10 < runs.length) drawText('>', PX + PW - 10, base - 30, 2, '#bcbcbc');
@@ -4294,6 +4560,204 @@ function drawHistoryTab() {
     drawText((d >= 0 ? '+' : '-') + Math.abs(d) + ' VS PREVIOUS RUN', cx, base + 92, 2, d >= 0 ? '#58d854' : '#f83800');
   }
   drawText('TOTAL RUNS ' + save.runCount, cx, base + 114, 2, '#5c5c7c');
+}
+
+// Wall of every badge: earned ones in colour, the rest as dark medals. The cursor shows the details.
+function drawBadgeWall(PX, PY, PW, PH) {
+  const focus = histFocus === 1, got = badgeCount();
+  box(PX, PY, PW, PH, '#0c0a1c', focus ? '#5c5ca4' : '#3c3c64');
+  drawText('BADGES', PX + 20, PY + 14, 3, '#fcfcfc', 'left');
+  drawText(got + '/' + BADGES.length, PX + PW - 20, PY + 18, 2, '#f8d878', 'right');
+  ctx.fillStyle = '#2c2c44'; ctx.fillRect(PX + 20, PY + 42, PW - 40, 6);
+  ctx.fillStyle = '#f8d878'; ctx.fillRect(PX + 20, PY + 42, Math.round((PW - 40) * got / BADGES.length), 6);
+  const cw = 76, ch = 62, gx = PX + Math.round((PW - cw * BADGE_COLS) / 2), gy = PY + 58;
+  BADGES.forEach((b, i) => {
+    const x = gx + (i % BADGE_COLS) * cw, y = gy + ((i / BADGE_COLS) | 0) * ch;
+    if (i === badgeSel) box(x + 6, y + 2, cw - 12, ch - 4, '#1a1838', focus ? '#f8d878' : '#3c3c64');
+    blit(badgeSprite(b, !!save.badges[b.id]), x + cw / 2, y + ch / 2);
+  });
+  const b = BADGES[badgeSel], when = save.badges[b.id];
+  const dy = gy + ch * Math.ceil(BADGES.length / BADGE_COLS) + 14;
+  drawText(b.name, PX + PW / 2, dy, 3, when ? b.col === '#0058f8' ? '#3cbcfc' : b.col : '#7c7c9c');
+  drawText(b.desc, PX + PW / 2, dy + 28, 2, '#bcbcbc');
+  drawText(when ? 'EARNED ' + new Date(when).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : 'LOCKED',
+           PX + PW / 2, dy + 48, 2, when ? '#58d854' : '#5c5c7c');
+}
+
+// ---- Share card: a styled image of the run history, saved / shared from the history tab (C).
+const CARD_W = 1200, CARD_H = 730, CARD_SCALE = 2;
+function logoText(t, x, y, sc, col, deep) {      // chunky title text with a two-step drop shadow
+  const d = Math.ceil(sc / 2);
+  drawText(t, x, y + d * 2, sc, '#000', 'center', false);
+  drawText(t, x, y + d, sc, deep, 'center', false);
+  drawText(t, x, y, sc, col, 'center', false);
+}
+function drawShareCard() {
+  const runs = save.runs, maxS = Math.max(1, ...runs.map(r => r.s));
+  const hi = runs[histSel] || runs[runs.length - 1];
+
+  // backdrop: deep space, nebula haze, stars, planets
+  ctx.fillStyle = '#05030f'; ctx.fillRect(0, 0, CARD_W, CARD_H);
+  for (const [x, y, r, c] of [[260, 160, 360, '88,24,140'], [900, 520, 420, '0,88,248'], [620, 60, 260, '216,0,204']]) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(${c},0.16)`); g.addColorStop(1, `rgba(${c},0)`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, CARD_W, CARD_H);
+  }
+  for (let i = 0; i < 280; i++) {
+    ctx.fillStyle = ['#26263e', '#48486c', '#8484a8', '#fcfcfc'][Math.min(3, (Math.random() * 4.4) | 0)];
+    ctx.fillRect((Math.random() * CARD_W) | 0, (Math.random() * CARD_H) | 0, Math.random() < 0.8 ? 1 : 2, 1 + (Math.random() < 0.2));
+  }
+  for (let i = 0; i < 9; i++) {           // twinkles
+    const x = (Math.random() * CARD_W) | 0, y = (Math.random() * CARD_H) | 0;
+    ctx.fillStyle = '#8484a8'; ctx.fillRect(x - 4, y, 9, 1); ctx.fillRect(x, y - 4, 1, 9);
+    ctx.fillStyle = '#fcfcfc'; ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3);
+  }
+  const pick = () => PLANET_KINDS[(Math.random() * PLANET_KINDS.length) | 0];
+  const far = renderPlanet(pick(), 14, 0.4, 0, (Math.random() * 1e6) | 0);
+  ctx.drawImage(far, 74 - far.width, 74 - far.height, far.width * 2, far.height * 2);
+  const big = renderPlanet(pick(), 52, 0, 0.55, (Math.random() * 1e6) | 0);
+  ctx.drawImage(big, CARD_W - 70 - big.width * 2, 40 - big.height * 2, big.width * 4, big.height * 4);
+
+  // frame with corner brackets
+  ctx.fillStyle = '#2c2c48';
+  ctx.fillRect(12, 12, CARD_W - 24, 2); ctx.fillRect(12, CARD_H - 14, CARD_W - 24, 2);
+  ctx.fillRect(12, 12, 2, CARD_H - 24); ctx.fillRect(CARD_W - 14, 12, 2, CARD_H - 24);
+  ctx.fillStyle = '#3cbcfc';
+  for (const [x, y, sx, sy] of [[10, 10, 1, 1], [CARD_W - 10, 10, -1, 1], [10, CARD_H - 10, 1, -1], [CARD_W - 10, CARD_H - 10, -1, -1]]) {
+    ctx.fillRect(sx > 0 ? x : x - 28, sy > 0 ? y : y - 4, 28, 4);
+    ctx.fillRect(sx > 0 ? x : x - 4, sy > 0 ? y : y - 28, 4, 28);
+  }
+
+  // ---- left column: logo + pilot stats
+  const LX = 232;
+  const spr = SPR.ships[save.ship];
+  const shy = 108;
+  ctx.fillStyle = '#fca044'; ctx.fillRect(LX - 5, shy + spr.height - 6, 10, 22);
+  ctx.fillStyle = '#f8d878'; ctx.fillRect(LX - 3, shy + spr.height - 6, 6, 14);
+  ctx.fillStyle = '#fcfcfc'; ctx.fillRect(LX - 1, shy + spr.height - 6, 2, 8);
+  ctx.drawImage(spr, LX - spr.width, shy - spr.height, spr.width * 2, spr.height * 2);
+  logoText('STAR', LX, 172, 10, '#3cbcfc', '#0058f8');
+  logoText('SENTINEL', LX, 230, 7, '#fcfcfc', '#5c5ca4');
+  ['#f83800', '#fca044', '#f8d878', '#58d854'].forEach((c, i) => {   // retro speed stripes
+    ctx.fillStyle = c; ctx.fillRect(LX - 120 + i * 6, 276 + i * 5, 240 - i * 12, 3);
+  });
+
+  const owned = save.owned.filter(Boolean).length;
+  const tiles = [
+    ['BEST SCORE', maxS, '#f8d878'],
+    ['RUNS FLOWN', save.runCount, '#fcfcfc'],
+    ['FURTHEST WAVE', Math.max(...runs.map(r => r.w)) + '/' + MAX_WAVES, '#58d854'],
+    ['AVERAGE SCORE', Math.round(runs.reduce((a, r) => a + r.s, 0) / runs.length), '#fc74b4'],
+    ['STARDUST EARNED', runs.reduce((a, r) => a + r.d, 0), '#7cf8fc'],
+    ['SHIPS OWNED', owned + '/' + SHIPS.length, '#fca044'],
+  ];
+  tiles.forEach(([label, val, col], i) => {
+    const x = LX - 186 + (i % 2) * 190, y = 312 + ((i / 2) | 0) * 72;
+    box(x, y, 182, 64, '#0c0a1c', '#2c2c48');
+    ctx.fillStyle = col; ctx.fillRect(x + 2, y + 2, 4, 60);
+    drawText(label, x + 16, y + 12, 2, '#7c7c9c', 'left', false);
+    if (label === 'STARDUST EARNED') drawDustIcon(x + 24, y + 42, 3);
+    drawText(val, x + (label === 'STARDUST EARNED' ? 40 : 16), y + 32, 4, col, 'left');
+  });
+  drawText('PILOT OF THE ' + SHIPS[save.ship].name, LX, 540, 2, '#bcbcbc');
+
+  // ---- right panel: run history chart
+  const PX = 452, PY = 40, PW = 708, PH = 530;
+  ctx.fillStyle = 'rgba(12,10,28,0.9)'; ctx.fillRect(PX, PY, PW, PH);
+  ctx.fillStyle = '#3c3c64';
+  ctx.fillRect(PX, PY, PW, 2); ctx.fillRect(PX, PY + PH - 2, PW, 2); ctx.fillRect(PX, PY, 2, PH); ctx.fillRect(PX + PW - 2, PY, 2, PH);
+  ctx.fillStyle = '#3cbcfc'; ctx.fillRect(PX, PY, 120, 4);
+  drawText('RUN HISTORY', PX + 28, PY + 24, 4, '#fcfcfc', 'left');
+  // show up to 20 runs: the latest ones, or a window that still includes the highlighted run
+  const off = Math.max(0, Math.min(runs.length - 20, runs.indexOf(hi))), list = runs.slice(off, off + 20);
+  drawText(list.length < runs.length ? 'RUNS ' + list[0].n + '-' + list[list.length - 1].n : list.length + (list.length === 1 ? ' RUN' : ' RUNS'),
+           PX + PW - 28, PY + 30, 2, '#7c7c9c', 'right');
+  ctx.fillStyle = '#2c2c48'; ctx.fillRect(PX + 28, PY + 62, PW - 56, 2);
+
+  const cx0 = PX + 40, cw = PW - 80, top = PY + 116, base = PY + 340, chH = base - top;
+  ctx.fillStyle = '#16142c';
+  for (let k = 1; k < 4; k++) for (let x = cx0; x < cx0 + cw; x += 6) ctx.fillRect(x, top + Math.round(chH * k / 4), 3, 1);
+  ctx.fillStyle = '#2c6c3c';
+  for (let x = cx0; x < cx0 + cw; x += 8) ctx.fillRect(x, top, 4, 2);
+  const n = list.length, slot = Math.min(64, Math.floor(cw / n)), bw = Math.max(6, Math.round(slot * 0.6));
+  // put the BEST label on whichever end of the chart has no bar reaching up near the line
+  const tallAt = (a, b) => list.slice(a, b).some(r => r.s >= maxS * 0.85);
+  const k4 = Math.ceil(n / 4), labelLeft = tallAt(n - k4, n) && !tallAt(0, k4);
+  drawText('BEST ' + maxS, labelLeft ? cx0 : cx0 + cw, top - 18, 2, '#58d854', labelLeft ? 'left' : 'right');
+  const gx = cx0 + Math.floor((cw - slot * n) / 2);
+  list.forEach((r, k) => {
+    const isHi = r === hi, isBest = r.s === maxS;
+    const [body, light, shade] = isHi ? ['#f8d878', '#fcfcfc', '#fca044'] : isBest ? ['#58d854', '#b8f8b8', '#00a800'] : ['#5c5ca4', '#9494cc', '#3c3c7c'];
+    const bh = Math.max(3, Math.round(r.s / maxS * chH)), bx = gx + k * slot + Math.round((slot - bw) / 2);
+    if (isHi) { ctx.fillStyle = 'rgba(248,216,120,0.12)'; ctx.fillRect(bx - 6, top - 4, bw + 12, base - top + 4); }
+    ctx.fillStyle = body; ctx.fillRect(bx, base - bh, bw, bh);
+    ctx.fillStyle = shade; ctx.fillRect(bx + bw - Math.max(2, bw >> 2), base - bh, Math.max(2, bw >> 2), bh);
+    ctx.fillStyle = light; ctx.fillRect(bx, base - bh, bw, 3);
+    if ((slot >= 48 && !isBest) || isHi) drawText(r.s, bx + bw / 2, base - bh - 16, 2, isHi || isBest ? body : '#9494cc');
+    if (slot >= 22 || isHi || (off + k + 1) % 5 === 0) drawText(r.n, bx + bw / 2, base + 10, 2, isHi ? '#f8d878' : '#7c7c9c', 'center', false);
+  });
+  ctx.fillStyle = '#3c3c64'; ctx.fillRect(cx0, base, cw, 2);
+
+  // highlighted run
+  const sy = PY + 392;
+  drawText('RUN ' + hi.n, PX + 28, sy, 3, '#f8d878', 'left');
+  if (hi.s === maxS) drawText('PERSONAL BEST!', PX + PW - 28, sy + 4, 2, '#58d854', 'right');
+  else {
+    const prev = runs[runs.indexOf(hi) - 1];
+    if (prev) { const d = hi.s - prev.s; drawText((d >= 0 ? '+' : '-') + Math.abs(d) + ' VS PREVIOUS', PX + PW - 28, sy + 4, 2, d >= 0 ? '#58d854' : '#f83800', 'right'); }
+  }
+  const cells = [['SCORE', hi.s, '#f8d878'], ['WAVE', hi.w + '/' + MAX_WAVES, '#58d854'], ['STARDUST', '+' + hi.d, '#7cf8fc'], ['SHIP', SHIPS[hi.sh || 0].name, '#fcfcfc']];
+  const cwid = Math.floor((PW - 56 - 30) / 4);
+  cells.forEach(([label, val, col], i) => {
+    const x = PX + 28 + i * (cwid + 10), y = sy + 32;
+    box(x, y, cwid, 70, '#0c0a1c', '#2c2c48');
+    drawText(label, x + cwid / 2, y + 12, 2, '#7c7c9c', 'center', false);
+    drawText(val, x + cwid / 2, y + 34, 3, col);
+  });
+
+  // badge strip: every badge, earned ones lit
+  const BY = 590, BH = 84, got = badgeCount();
+  ctx.fillStyle = 'rgba(12,10,28,0.9)'; ctx.fillRect(40, BY, CARD_W - 80, BH);
+  ctx.fillStyle = '#3c3c64';
+  ctx.fillRect(40, BY, CARD_W - 80, 2); ctx.fillRect(40, BY + BH - 2, CARD_W - 80, 2); ctx.fillRect(40, BY, 2, BH); ctx.fillRect(CARD_W - 42, BY, 2, BH);
+  ctx.fillStyle = '#f8d878'; ctx.fillRect(40, BY, 120, 4);
+  drawText('BADGES', 64, BY + 22, 3, '#fcfcfc', 'left');
+  drawText(got + '/' + BADGES.length, 64, BY + 50, 2, '#f8d878', 'left');
+  const step = Math.floor((CARD_W - 80 - 200 - 24) / BADGES.length);
+  BADGES.forEach((b, i) => blit(badgeSprite(b, !!save.badges[b.id]), 240 + step / 2 + i * step, BY + BH / 2));
+
+  // footer
+  drawText('VIBED BY EDDY', 32, CARD_H - 34, 2, '#5c5c7c', 'left', false);
+  drawText(new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }), CARD_W - 32, CARD_H - 34, 2, '#5c5c7c', 'right', false);
+}
+function renderShareCard() {
+  const c = document.createElement('canvas');
+  c.width = CARD_W; c.height = CARD_H;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  const old = ctx;
+  ctx = g;
+  try { drawShareCard(); } finally { ctx = old; }
+  const out = document.createElement('canvas');
+  out.width = CARD_W * CARD_SCALE; out.height = CARD_H * CARD_SCALE;
+  const og = out.getContext('2d');
+  og.imageSmoothingEnabled = false;
+  og.drawImage(c, 0, 0, out.width, out.height);
+  return out;
+}
+// Download the run history card as a PNG.
+function shareHistory() {
+  if (!save.runs.length) { shopMessage('NO RUNS TO SAVE YET', '#f83800'); play('deny'); return; }
+  play('select');
+  renderShareCard().toBlob(blob => {
+    if (!blob) { shopMessage('COULD NOT MAKE THE IMAGE', '#f83800'); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'star-sentinel-runs-' + new Date().toISOString().slice(0, 10) + '.png';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    shopMessage('IMAGE SAVED', '#58d854');
+  }, 'image/png');
 }
 
 function drawResetPrompt(midRun) {
@@ -4472,6 +4936,8 @@ addEventListener('keydown', e => {
       return;
     }
     if (c === 'KeyR' && !e.repeat) { resetAsk = true; play('warn'); return; }
+    if (c === 'KeyC' && !e.repeat && shopTab === 3) { shareHistory(); return; }
+    if (c === 'KeyX' && !e.repeat) { exportSave(); shopMessage('SAVE FILE EXPORTED', '#58d854'); play('select'); return; }
     if (c === 'Tab' || c === 'KeyE') { if (!e.repeat) setTab(shopTab + (e.shiftKey ? -1 : 1)); }
     else if (c === 'KeyQ') { if (!e.repeat) setTab(shopTab - 1); }
     else if (c === 'ArrowUp' || c === 'KeyW') shopNav(0, -1);
@@ -4497,6 +4963,7 @@ addEventListener('keydown', e => {
   if (!paused && (e.code === 'ShiftLeft' || e.code === 'ShiftRight')) tryDodge();
   if (!paused && e.code === 'KeyE') tryCloak();
   if (e.code === 'KeyH' && state === 'title') openShop();
+  if (e.code === 'KeyI' && state === 'title') { importSave(); return; }
 
   if (e.code === 'Space' || e.code === 'Enter') {
     if (state === 'title') resetGame();
