@@ -471,6 +471,8 @@ const SFX = {
   powerUp(t)   { [523, 784, 659, 1047, 1319].forEach((f, i) => osc('square', f, f, t + i * 0.05, 0.08, 0.13, sfxGain)); },
   pickup(t)    { const f = 1400 + Math.random() * 600; osc('square', f, f * 1.5, t, 0.04, 0.04, sfxGain); },
   select(t)    { osc('square', 660, 660, t, 0.04, 0.08, sfxGain); },
+  coin(t)      { osc('square', 988, 988, t, 0.07, 0.1, sfxGain); osc('square', 1319, 1319, t + 0.08, 0.3, 0.1, sfxGain); },
+  blip(t)      { osc('square', 1500, 1500, t, 0.025, 0.035, sfxGain); },
   deny(t)      { osc('square', 180, 140, t, 0.15, 0.12, sfxGain); },
   lance(t)     { osc('sawtooth', 1400, 300, t, 0.14, 0.1, sfxGain); },
   zap(t)       { noise(t, 0.1, 0.12, 8000, 2000, sfxGain); osc('square', 1800, 600, t, 0.08, 0.06, sfxGain); },
@@ -1489,7 +1491,7 @@ function drawBadgeToast() {
 // ============================================================
 //  GAME STATE
 // ============================================================
-let state = 'title';        // title | intro | play | cleared | gameover | shop
+let state = 'arcade';       // arcade | title | briefing | launch | intro | play | cleared | ending | gameover | shop
 let paused = false;
 let waveIdx = 0, wave = null, stateT = 0, acceptT = 0, time = 0, shake = 0;
 let score = 0, best = 0, newBest = false;
@@ -1672,20 +1674,801 @@ function renderEarth(R) {
   g.putImageData(img, 0, 0);
   return c;
 }
+// ---- A spinning Earth (arcade backdrop). Same look as renderEarth, but the surface comes from a
+// world map built once, so each frame only re-wraps it at a new angle. The light stays put, so
+// continents turn through the day/night line and city lights come on as they cross into night.
+// The map's noise is blended across the 0/360 degree line so there's no seam as it turns.
+function makeSpinEarth(R) {
+  const TW = 512, TH = 256, glow = 0.18, ext = Math.ceil(R * (1 + glow)) + 1, size = ext * 2;
+  const wrapNoise = (lon, f) => { const t = lon / (Math.PI * 2); return f(lon) * (1 - t) + f(lon - Math.PI * 2) * t; };
+  const kind = new Uint8Array(TW * TH), cloud = new Uint8Array(TW * TH);   // kind: 0 sea, 1 land, 2 sand, 3 ice
+  for (let v = 0; v < TH; v++) for (let u = 0; u < TW; u++) {
+    const lon = (u + 0.5) / TW * Math.PI * 2, lat = ((v + 0.5) / TH - 0.5) * Math.PI;
+    const h = wrapNoise(lon, l => fbm(l * 1.7 + 4, lat * 2.4 + 7, 91));
+    const dry = wrapNoise(lon, l => fbm(l * 3 + 40, lat * 3 + 40, 92));
+    let k = h > 0.53 ? (dry > 0.58 && Math.abs(lat) < 0.6 ? 2 : 1) : 0;
+    if (Math.abs(lat) > 1.12 + (h - 0.5) * 0.4) k = 3;
+    kind[v * TW + u] = k;
+    cloud[v * TW + u] = wrapNoise(lon, l => fbm(l * 3.2 + 20, lat * 7 + Math.sin(l * 2) * 1.5, 93)) > 0.64 ? 1 : 0;
+  }
+  const RAMP = [['#020818', '#0a2a6c', '#1450b0', '#2c7ce0', '#7cc4fc'], ['#04100a', '#1c4c1c', '#2c7c2c', '#58a83c', '#a8c870'],
+                ['#140c04', '#5c3c1c', '#8c6c34', '#c4a060', '#e0c890'], ['#141c2c', '#8ca4c4', '#c4d8ec', '#e8f4fc', '#fcfcfc']].map(r => r.map(hexRGB));
+  const atm = hexRGB('#3cbcfc'), city = hexRGB('#f8d878');
+  const L = [-0.75, -0.35, 0.56], ll = Math.hypot(...L);
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d'), img = g.createImageData(size, size), px = img.data;
+  const disc = [];   // per disc pixel: [data index, light, longitude, map row, rim mix, dither, cities?]
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4, dth = BAYER4[(y & 3) * 4 + (x & 3)];
+    const nx = (x - ext + 0.5) / R, ny = (y - ext + 0.5) / R, d2 = nx * nx + ny * ny, d = Math.sqrt(d2);
+    if (d2 <= 1) {
+      const nz = Math.sqrt(1 - d2), lat = Math.asin(ny);
+      const lam = (nx * L[0] + ny * L[1] + nz * L[2]) / ll;
+      disc.push([i, lam, Math.atan2(nx, nz), Math.min(TH - 1, ((lat / Math.PI + 0.5) * TH) | 0),
+                 Math.max(0, (d - 0.8) / 0.2) * (lam > -0.2 ? 0.6 : 0.2), dth, hash2(x, y, 7) < 0.12]);
+    } else if (d < 1 + glow) {
+      const a = Math.pow(1 - (d - 1) / glow, 2) * 0.7, q = Math.round((a + dth * 0.12) * 6) / 6;
+      if (q > 0) { px[i] = atm[0]; px[i + 1] = atm[1]; px[i + 2] = atm[2]; px[i + 3] = Math.min(0.7, q) * 255; }
+    }
+  }
+  const TAU = Math.PI * 2, lonIdx = l => ((((l % TAU) + TAU) % TAU) / TAU * TW) | 0;
+  return {
+    canvas: c,
+    draw(rot) {
+      for (const [i, lam, lon, row, rim, dth, cityPx] of disc) {
+        let k = kind[row * TW + lonIdx(lon + rot)];
+        const cl = cloud[row * TW + lonIdx(lon + rot * 1.25)];   // clouds drift a little faster
+        if (cl) k = 3;
+        const tone = Math.max(0, Math.min(1, 0.08 + 0.95 * Math.max(0, lam) + (k === 0 ? 0 : 0.05)));
+        let rgb = RAMP[k][Math.max(0, Math.min(4, Math.floor((tone + dth * 0.25) * 5)))];
+        if (lam < -0.05 && (k === 1 || k === 2) && !cl && cityPx) rgb = city;
+        px[i] = rgb[0] + (atm[0] - rgb[0]) * rim; px[i + 1] = rgb[1] + (atm[1] - rgb[1]) * rim; px[i + 2] = rgb[2] + (atm[2] - rgb[2]) * rim;
+        px[i + 3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      return c;
+    },
+  };
+}
+let spinEarth = null;
+const EARTH_SPIN = 0.05;    // radians per second: a full turn takes about two minutes
+
+// ---- The Moon (arcade backdrop): grey regolith, dark maria and craters, lit like Earth, dithered.
+function renderMoon(R) {
+  const glow = 0.25, ext = Math.ceil(R * (1 + glow)) + 1, size = ext * 2;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d'), img = g.createImageData(size, size), px = img.data;
+  const ramp = ['#08080e', '#34343e', '#62626e', '#9c9ca8', '#d4d4dc', '#f4f4f8'].map(hexRGB);
+  const halo = hexRGB('#b8c8e0');
+  const L = [-0.75, -0.35, 0.56], ll = Math.hypot(...L);
+  // craters: centre on the disc (nx, ny), radius, in units of R
+  const craters = Array.from({ length: 16 }, (_, i) => ({ x: hash2(i, 1, 61) * 1.6 - 0.8, y: hash2(i, 2, 61) * 1.6 - 0.8, r: 0.05 + hash2(i, 3, 61) * 0.14 }));
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4, dth = BAYER4[(y & 3) * 4 + (x & 3)];
+    const nx = (x - ext + 0.5) / R, ny = (y - ext + 0.5) / R, d2 = nx * nx + ny * ny, d = Math.sqrt(d2);
+    if (d2 <= 1) {
+      const nz = Math.sqrt(1 - d2);
+      let lam = (nx * L[0] + ny * L[1] + nz * L[2]) / ll;
+      let tone = 0.12 + 0.85 * Math.max(0, lam);
+      const mare = fbm(nx * 2.2 + 3, ny * 2.2 + 5, 71);
+      if (mare > 0.56) tone *= 0.72;                                   // the dark "seas"
+      tone *= 0.92 + 0.16 * fbm(nx * 9, ny * 9, 72);                   // fine surface grain
+      for (const k of craters) {
+        const cd = Math.hypot(nx - k.x, ny - k.y) / k.r;
+        if (cd > 1.15) continue;
+        // lit rim on the side facing the light, shadowed floor on the other
+        const side = ((nx - k.x) * L[0] + (ny - k.y) * L[1]) / (k.r * ll);
+        if (cd > 0.85) tone *= 1 + 0.25 * Math.max(0, -side);
+        else tone *= 0.8 + 0.25 * side;
+      }
+      const t = Math.max(0, Math.min(1, tone));
+      put(i, ramp[Math.max(0, Math.min(5, Math.floor((t + dth * 0.22) * 6)))], 1);
+    } else if (d < 1 + glow) {
+      const a = Math.pow(1 - (d - 1) / glow, 2) * 0.45;
+      const q = Math.round((a + dth * 0.1) * 6) / 6;
+      if (q > 0) put(i, halo, Math.min(0.45, q));
+    }
+  }
+  function put(i, rgb, a) { px[i] = rgb[0]; px[i + 1] = rgb[1]; px[i + 2] = rgb[2]; px[i + 3] = a * 255; }
+  g.putImageData(img, 0, 0);
+  return c;
+}
 const EARTH_R = 80, EARTH_PS = 4;   // low-res radius x pixel size = 320px on screen
+let endAutoFire = null;      // auto-fire setting from before the ending switched it off
 function startEnding() {
   state = 'ending';
-  stateT = 7;
+  endAutoFire = save.autoFire;
+  save.autoFire = false;    // the war is over: guns cold, steering only
   fort = null;
   if (!earthImg) earthImg = renderEarth(EARTH_R);
   for (let i = planets.length - 1; i >= 0; i--) if (planets[i].li > 0) planets.splice(i, 1);
-  earth = { y0: -EARTH_R * EARTH_PS * 1.3, y: -EARTH_R * EARTH_PS * 1.3, t: 0 };
+  earth = { y0: -EARTH_R * EARTH_PS * 1.3, y: -EARTH_R * EARTH_PS * 1.3, t: 0, talked: false };
   popups.push({ x: W / 2, y: 300, t: 3, text: 'THE CITADEL HAS FALLEN', col: '#58d854' });
 }
 function drawEarth() {
   if (!earth || !(state === 'ending' || (state === 'gameover' && victory))) return;
-  const s = earthImg.width * EARTH_PS;
-  ctx.drawImage(earthImg, Math.round(W / 2 - s / 2), Math.round(earth.y - s / 2), s, s);
+  const s = earthImg.width * EARTH_PS, x = Math.round(W / 2 - s / 2), y = Math.round(earth.y - s / 2);
+  ctx.drawImage(earthImg, x, y, s, s);
+  // the Dominion's red grip fades from the planet as it comes into view
+  const red = Math.max(0, Math.min(1, 1 - (earth.t - 1.5) / 3.5));
+  if (red > 0) { ctx.globalAlpha = red; ctx.drawImage(occupiedEarth(), x, y, s, s); ctx.globalAlpha = 1; }
+}
+
+// ============================================================
+//  STORY: the briefing before wave 1 and the homecoming after the Citadel falls.
+//  Pages type out letter by letter; SPACE finishes the page or moves on, ENTER / ESC skip.
+// ============================================================
+const HALE = { name: 'ADMIRAL HALE', from: 'LUNAR STATION' };
+const BRIEFING = [
+  { text: 'YEAR 2189. THE VORRAX DOMINION CAME OUT OF THE DARK WITHOUT WARNING. ' +
+          'THEIR FLEET BROKE EARTH DEFENCES IN A SINGLE NIGHT, AND BY DAWN THE PLANET WAS THEIRS.' },
+  { who: HALE, text: 'COMMANDER, THIS IS ADMIRAL HALE. WHAT IS LEFT OF THE FLEET IS HIDING AT LUNAR STATION, ON THE FAR SIDE OF THE MOON.' },
+  { who: HALE, text: 'THE DOMINION RULES EARTH FROM THE CITADEL, A FORTRESS IN HIGH ORBIT. ' +
+                     'OUR LAST ASSAULT ON IT FAILED. YOUR SHIP IS THE ONLY ONE THAT MADE IT BACK.' },
+  { who: HALE, text: 'I KNOW WHAT I AM ASKING. I NEED YOU TO GO AGAIN. FIGHT THROUGH ' + MAX_WAVES +
+                     ' WAVES OF THEIR FLEET, DESTROY THE CITADEL CORE, AND TAKE EARTH BACK.' },
+  { who: HALE, text: 'EIGHT BILLION PEOPLE ARE COUNTING ON YOU, SENTINEL. YOU WILL NOT BE ALONE OUT THERE: ' +
+                     'I WILL BE RIGHT HERE ON THE STATION, BACKING YOU UP EVERY STEP OF THE WAY. GOOD HUNTING. HALE OUT.' },
+];
+const HOMECOMING = [
+  { who: HALE, text: 'SENTINEL, THIS IS HALE! THE CITADEL IS GONE, AND WITHOUT IT THEIR FLEET IS FALLING APART. ' +
+                     'DOMINION SHIPS ARE FLEEING EARTH ORBIT IN EVERY DIRECTION.' },
+  { who: HALE, text: 'WE ARE PICKING UP BROADCASTS FROM THE SURFACE. PEOPLE ARE OUT IN THE STREETS IN EVERY CITY. THEY ARE CHEERING FOR YOU.' },
+  { who: HALE, text: 'EARTH IS OURS AGAIN, COMMANDER. THE WHOLE FLEET IS FORMING UP TO ESCORT YOU HOME. WELCOME BACK.' },
+];
+const TYPE_CPS = 45;          // letters typed per second
+let story = null;             // { pages, i, t, done }
+const pageLen = pg => pg.text.length;
+const pageTyped = () => story.t * TYPE_CPS >= pageLen(story.pages[story.i]);
+function startStory(pages, done) { story = { pages, i: 0, t: 0, done }; play('warn'); }
+function updateStory(dt) {
+  const before = Math.floor(story.t * TYPE_CPS);
+  story.t += dt;
+  const after = Math.floor(story.t * TYPE_CPS);
+  if (after < pageLen(story.pages[story.i]) && Math.floor(after / 3) > Math.floor(before / 3)) play('blip');
+}
+function advanceStory() {
+  if (!pageTyped()) { story.t = pageLen(story.pages[story.i]) / TYPE_CPS; return; }
+  play('select');
+  if (++story.i < story.pages.length) { story.t = 0; return; }
+  skipStory();
+}
+function skipStory() { const done = story.done; story = null; done(); }
+
+function startBriefing() {
+  applyWidth();
+  earth = null; fort = null;
+  enemies = []; bosses = []; pBullets = []; eBullets = []; rockets = []; particles = []; popups = [];
+  state = 'briefing';
+  startStory(BRIEFING, resetGame);
+}
+
+// Earth under occupation: the same globe washed in Dominion red.
+let redEarthImg = null;
+function occupiedEarth() {
+  if (!earthImg) earthImg = renderEarth(EARTH_R);
+  if (redEarthImg) return redEarthImg;
+  const c = document.createElement('canvas');
+  c.width = earthImg.width; c.height = earthImg.height;
+  const g = c.getContext('2d');
+  g.drawImage(earthImg, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = 'rgba(150,8,24,0.62)';
+  g.fillRect(0, 0, c.width, c.height);
+  return (redEarthImg = c);
+}
+
+// Admiral Hale: 16x16 portrait. Two mouth frames so the admiral talks while the text types.
+const HALE_ROWS = [
+  '....cccccccc....', '...cccccccccc...', '..ccggggggggcc..', '..cccccccccccc..',
+  '...hssssssssh...', '...sssssssssd...', '...sseesseesd...', '...sssssssssd...',
+  '...ssssddsssd...', '....sssssssd....', '....sssmmssd....', '.....sssssd.....',
+  '......dddd......', '..uuuuwddwuuuu..', '.uuuuuwwwwuuuuu.', '.uguuuuwwuuuugu.',
+];
+const HALE_PAL = { c: '#20306c', g: '#f8d878', h: '#bcbcbc', s: '#f0bc94', d: '#c08060', e: '#14122a',
+                   m: '#a04030', u: '#1c2c5c', w: '#fcfcfc' };
+const halePortraits = [false, true].map(open => {
+  const rows = HALE_ROWS.slice();
+  if (open) { rows[10] = '....ssmeemsd....'; rows[11] = '.....smmssd.....'; }
+  const S = 6, c = document.createElement('canvas');
+  c.width = c.height = 16 * S;
+  const g = c.getContext('2d');
+  rows.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (!HALE_PAL[ch]) return;
+    g.fillStyle = HALE_PAL[ch]; g.fillRect(x * S, y * S, S, S);
+  }));
+  return c;
+});
+
+function wrapText(str, maxW, sc) {
+  const out = [];
+  let line = '';
+  for (const w of str.split(' ')) {
+    const t = line ? line + ' ' + w : w;
+    if (line && textW(t, sc) > maxW) { out.push(line); line = w; } else line = t;
+  }
+  if (line) out.push(line);
+  return out;
+}
+// Draw the first n letters of a wrapped page, left-aligned from x.
+function typeLines(lines, n, x, y, sc, gap, col) {
+  lines.forEach((l, i) => {
+    if (n > 0) drawText(l.slice(0, n), x, y + i * gap, sc, col, 'left');
+    n -= l.length + 1;
+  });
+}
+// A comms panel with its top edge at py (a narration page draws as plain text instead).
+function drawTransmission(py) {
+  const pg = story.pages[story.i], n = Math.floor(story.t * TYPE_CPS), typed = pageTyped();
+  const pw = 820, ph = 168, px = Math.round((W - pw) / 2);
+  if (!pg.who) {
+    const lines = pg.wrap || (pg.wrap = wrapText(pg.text, 660, 3));
+    const lw = Math.max(...lines.map(l => textW(l, 3)));
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(Math.round(W / 2 - lw / 2) - 20, py + 12, lw + 40, lines.length * 28 + 26);
+    typeLines(lines, n, Math.round(W / 2 - lw / 2), py + 30, 3, 28, '#fcfcfc');
+  } else {
+    box(px, py, pw, ph, '#0c0a1c', '#3cbcfc');
+    if (blink()) { ctx.fillStyle = '#f83800'; ctx.fillRect(px + 14, py + 12, 8, 8); }
+    drawText('INCOMING TRANSMISSION', px + 30, py + 11, 2, '#3cbcfc', 'left');
+    drawText(pg.who.from, px + pw - 14, py + 11, 2, '#7c7c9c', 'right');
+    // portrait on a little screen, with scanlines and the odd flicker
+    const fx = px + 14, fy = py + 32;
+    box(fx, fy, 104, 104, '#06060e', '#2c2c48');
+    if (Math.random() > 0.02) ctx.drawImage(halePortraits[!typed && ((time * 8) | 0) % 2 ? 1 : 0], fx + 4, fy + 4);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    for (let y = fy + 4; y < fy + 100; y += 3) ctx.fillRect(fx + 4, y, 96, 1);
+    drawText(pg.who.name, fx + 52, fy + 114, 2, '#f8d878');
+    const tx = px + 134;
+    const lines = pg.wrap || (pg.wrap = wrapText(pg.text, pw - 134 - 20, 2));
+    typeLines(lines, n, tx, py + 40, 2, 20, '#fcfcfc');
+  }
+  if (typed && blink()) drawText(story.i < story.pages.length - 1 ? 'SPACE >' : 'SPACE', px + pw - 14, py + ph - 20, 2, '#fcfcfc', 'right');
+}
+// ============================================================
+//  LAUNCH BAY: every run starts on the pad inside Lunar Station. Admiral Hale sends you off
+//  from a wall monitor, the blast doors open, and the ship punches out into wave 1.
+// ============================================================
+const HALE_QUOTES = [
+  'STAY SHARP OUT THERE, COMMANDER. I WILL BE WATCHING FROM THE STATION.',
+  'THEY TOOK OUR HOME. WE ARE GOING TO TAKE IT BACK.',
+  'FLY FAST, SHOOT STRAIGHT, AND COME BACK IN ONE PIECE.',
+  'EVERY SHIP YOU KNOCK DOWN IS ONE LESS SHIP OVER EARTH.',
+  'THE DECK CREW TUNED YOUR ENGINES ALL NIGHT. MAKE THEM PROUD.',
+  'IF IT GETS ROUGH, USE YOUR BOMBS. THAT IS WHAT THEY ARE FOR.',
+  'I HAVE LOST GOOD PILOTS TO THE DOMINION. I DO NOT PLAN TO LOSE YOU.',
+  'SPEND YOUR STARDUST WISELY. THE HANGAR CREW CAN WORK MIRACLES.',
+  'THE CITADEL HAS ONE WEAK POINT: ITS CORE. GET THERE.',
+  'NOBODY HAS BEATEN THE DOMINION YET. BE THE FIRST.',
+  'I WILL BE ON COMMS THE WHOLE WAY. YOU ARE NOT ALONE UP THERE.',
+  'EARTH IS WAITING, SENTINEL. LAUNCH WHEN READY.',
+];
+const DOOR_Y = 70, BAY_W = 360;
+const DOOR_TIME = 1, LIFTOFF_DELAY = 1.2;   // after the launch order: doors take 1s, burners light at 1.2s
+let launch = null;            // { t, v, scroll, quote, wrap, go: time the launch was ordered (null = waiting), auto }
+let hazardTile = null;
+// auto: launched from the hangar menu, where LAUNCH was already pressed, so the doors open by themselves
+function startLaunch(auto = false) {
+  state = 'launch';
+  launch = { t: 0, v: 0, scroll: 0, quote: HALE_QUOTES[(Math.random() * HALE_QUOTES.length) | 0], wrap: null, go: null, auto };
+  play('warn');
+}
+function orderLaunch() {
+  if (!launch || launch.go !== null) return;
+  launch.go = launch.t;
+  play('rumble');
+}
+const liftoffAt = L => L.go === null ? Infinity : L.go + LIFTOFF_DELAY;
+function endLaunch() { launch = null; startWaveIntro(); }
+function updateLaunch(dt) {
+  const L = launch, prev = L.t;
+  L.t += dt;
+  const n0 = Math.floor((prev - 0.3) * TYPE_CPS), n1 = Math.floor((L.t - 0.3) * TYPE_CPS);
+  if (n1 > 0 && n1 < L.quote.length && Math.floor(n1 / 3) > Math.floor(n0 / 3)) play('blip');
+  if (L.auto && L.go === null && L.t >= 0.8) orderLaunch();
+  const lift = liftoffAt(L);
+  if (prev < lift && L.t >= lift) { play('rocket'); shake = 0.25; }
+  if (L.t >= lift) {
+    L.v = Math.min(1400, L.v + 650 * dt);
+    L.scroll += L.v * dt;
+    bgMul = 1 + L.v / 350;                                      // stars streak as you punch out
+  }
+  if (L.scroll > H - DOOR_Y + 60) endLaunch();
+}
+function drawLaunchBay() {
+  const L = launch, dy = DOOR_Y + Math.round(L.scroll);
+  if (dy >= H) return;
+  const bx0 = Math.round(W / 2 - BAY_W / 2), bx1 = bx0 + BAY_W, fh = H - dy;
+  if (!metalTile) metalTile = buildMetalTile();
+  if (!hazardTile) {
+    hazardTile = document.createElement('canvas'); hazardTile.width = 14; hazardTile.height = 20;
+    const g = hazardTile.getContext('2d');
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 7; x++) {
+      g.fillStyle = (x + y) % 10 < 5 ? '#f8b800' : '#14141c'; g.fillRect(x * 2, y * 2, 2, 2);
+    }
+  }
+  // station hull either side of the bay
+  const T = metalTile.width;
+  for (let y = dy; y < H; y += T) for (let x = 0; x < W; x += T) ctx.drawImage(metalTile, x, y);
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; ctx.fillRect(0, dy, W, fh);
+  ctx.fillStyle = '#3a4258'; ctx.fillRect(0, dy, bx0, 4); ctx.fillRect(bx1, dy, W - bx1, 4);
+  // bay floor: plating seams, dashed centre line, runway lights chasing toward the doors
+  ctx.fillStyle = '#141824'; ctx.fillRect(bx0, dy, BAY_W, fh);
+  ctx.fillStyle = '#1c2232';
+  for (let y = dy + 40; y < H; y += 48) ctx.fillRect(bx0, y, BAY_W, 2);
+  for (let x = bx0 + 60; x < bx1; x += 60) ctx.fillRect(x, dy, 2, fh);
+  ctx.fillStyle = '#3a4258';
+  for (let y = dy + 50; y < H; y += 40) ctx.fillRect(W / 2 - 2, y, 4, 20);
+  const chase = (time * 10) | 0;
+  for (let i = 0, y = dy + 60; y < H; i++, y += 48) {
+    ctx.fillStyle = (i + chase) % 6 === 0 ? '#58d854' : '#1c4c1c';
+    ctx.fillRect(W / 2 - 74, y, 6, 6); ctx.fillRect(W / 2 + 68, y, 6, 6);
+  }
+  // hazard-striped walls with spinning amber beacons
+  for (const wx of [bx0 - 14, bx1]) {
+    for (let y = dy; y < H; y += 20) ctx.drawImage(hazardTile, wx, y);
+    for (let y = dy + 120; y < H; y += 160) {
+      ctx.fillStyle = L.t < liftoffAt(L) + 1 && ((time * 5) | 0) % 2 ? '#fca044' : '#5c2a10';
+      ctx.fillRect(wx + 3, y, 8, 8);
+    }
+  }
+  // crates and a fuel line parked along the walls
+  for (const [x, y] of [[bx0 + 12, dy + 340], [bx0 + 12, dy + 376], [bx1 - 46, dy + 300]]) {
+    box(x, y, 34, 30, '#3c2c1c', '#1c140c');
+    ctx.fillStyle = '#5c4430'; ctx.fillRect(x + 4, y + 13, 26, 4);
+  }
+  ctx.fillStyle = '#262c3c'; ctx.fillRect(bx1 - 22, dy + 30, 6, fh);
+  ctx.fillStyle = '#f83800'; for (let y = dy + 50; y < H; y += 70) ctx.fillRect(bx1 - 24, y, 10, 4);
+  // launch pad under the ship
+  const py = H - 60 + Math.round(L.scroll);
+  box(W / 2 - 48, py - 48, 96, 96, '#1a1e2c', '#f8b800');
+  box(W / 2 - 32, py - 32, 64, 64, '#141824', '#5c4c10');
+  // blast doors: two halves slide apart; red lamp while shut, green once open
+  const o = L.go === null ? 0 : Math.max(0, Math.min(1, (L.t - L.go) / DOOR_TIME)), half = Math.round(BAY_W / 2 * (1 - o * (2 - o)));
+  ctx.fillStyle = '#262c3c'; ctx.fillRect(bx0 - 34, dy - 6, 34, 34); ctx.fillRect(bx1, dy - 6, 34, 34);
+  ctx.fillStyle = '#3a4258'; ctx.fillRect(bx0, dy, half, 22); ctx.fillRect(bx1 - half, dy, half, 22);
+  ctx.fillStyle = '#f8b800'; ctx.fillRect(bx0, dy + 9, half, 4); ctx.fillRect(bx1 - half, dy + 9, half, 4);
+  ctx.fillStyle = o >= 1 ? '#58d854' : '#f83800';
+  ctx.fillRect(bx0 - 22, dy + 6, 10, 10); ctx.fillRect(bx1 + 12, dy + 6, 10, 10);
+  // engine plume once you light the burners
+  if (L.t >= liftoffAt(L)) {
+    const by = H - 60 + shipSpr().height / 2, len = 10 + L.v / 30 + Math.random() * 12;
+    ctx.fillStyle = '#fca044'; ctx.fillRect(W / 2 - 7, by, 14, len);
+    ctx.fillStyle = '#f8d878'; ctx.fillRect(W / 2 - 3, by, 6, len * 0.7);
+  }
+
+  // Admiral Hale on the wall monitor (left of the bay)
+  const mw = Math.min(260, bx0 - 50), mx = bx0 - 40 - mw, my = dy + 110;
+  box(mx, my, mw, 250, '#0c0a1c', '#3cbcfc');
+  if (blink()) { ctx.fillStyle = '#f83800'; ctx.fillRect(mx + 10, my + 10, 6, 6); }
+  drawText('LIVE  LUNAR STATION', mx + 22, my + 9, 2, '#3cbcfc', 'left');
+  const fx = mx + 10, fy = my + 26;
+  box(fx, fy, 104, 104, '#06060e', '#2c2c48');
+  const talking = L.t > 0.3 && (L.t - 0.3) * TYPE_CPS < L.quote.length;
+  if (Math.random() > 0.02) ctx.drawImage(halePortraits[talking && ((time * 8) | 0) % 2 ? 1 : 0], fx + 4, fy + 4);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  for (let y = fy + 4; y < fy + 100; y += 3) ctx.fillRect(fx + 4, y, 96, 1);
+  drawText('ADMIRAL', fx + 116, fy + 30, 2, '#f8d878', 'left');
+  drawText('HALE', fx + 116, fy + 48, 2, '#f8d878', 'left');
+  drawText('FLEET', fx + 116, fy + 74, 2, '#7c7c9c', 'left');
+  drawText('COMMAND', fx + 116, fy + 90, 2, '#7c7c9c', 'left');
+  const lines = L.wrap || (L.wrap = wrapText(L.quote, mw - 24, 2));
+  typeLines(lines, Math.floor((L.t - 0.3) * TYPE_CPS), mx + 12, my + 146, 2, 18, '#fcfcfc');
+
+  // launch status board (right of the bay)
+  const rx = bx1 + 40, rw = mw, ry = dy + 110;
+  box(rx, ry, rw, 150, '#0c0a1c', '#f8b800');
+  drawText('LAUNCH BAY 03', rx + rw / 2, ry + 12, 2, '#f8b800');
+  drawText('SHIP', rx + 14, ry + 40, 2, '#7c7c9c', 'left');
+  drawText(curShip().name, rx + rw - 14, ry + 40, 2, '#fcfcfc', 'right');
+  drawText('DOORS', rx + 14, ry + 62, 2, '#7c7c9c', 'left');
+  drawText(o >= 1 ? 'OPEN' : o > 0 ? 'OPENING' : 'SEALED', rx + rw - 14, ry + 62, 2, o >= 1 ? '#58d854' : '#f83800', 'right');
+  if (L.go === null) { if (blink()) drawText('PRESS SPACE', rx + rw / 2, ry + 100, 3, '#fcfcfc'); }
+  else if (L.t < liftoffAt(L)) drawText('STAND BY', rx + rw / 2, ry + 100, 3, '#f8d878');
+  else if (blink()) drawText('LIFTOFF!', rx + rw / 2, ry + 100, 3, '#58d854');
+  if (L.go === null && !L.auto) drawText('PRESS SPACE TO LAUNCH', W / 2, dy + 230, 3, blink() ? '#fcfcfc' : '#f8d878');
+}
+
+// Hale on a comms strip in the hangar menu's top bar, cycling through advice.
+const HANGAR_QUOTES = [
+  'WELCOME BACK, COMMANDER. THE DECK CREW HAS BEEN EXPECTING YOU.',
+  'STARDUST BUYS SHIPS AND WEAPONS. IT DOES NOTHING SITTING IN THE BANK.',
+  'A SECOND WEAPON SLOT DOUBLES YOUR FIREPOWER. WORTH EVERY GEM.',
+  'MODULES SAVE LIVES. A SHIELD HAS PULLED ME OUT OF MORE THAN ONE FIRE.',
+  'BIGGER SHIPS TAKE MORE HITS. FASTER SHIPS DODGE THEM. YOUR CALL.',
+  'EVERY FIFTH WAVE BRINGS A FLAGSHIP. COME READY FOR IT.',
+  'THE CITADEL IS WAITING AT WAVE ' + MAX_WAVES + '. SO IS EARTH.',
+  'TAKE YOUR TIME. A GOOD LOADOUT IS HALF THE BATTLE.',
+  'WHEN YOU ARE READY, HIT LAUNCH AND I WILL OPEN THE BAY DOORS.',
+  'I READ YOUR LAST FLIGHT REPORT. NOT BAD. NOW DO BETTER.',
+  'UPGRADE FIRE RATE AND POWER. THE DOMINION GETS TOUGHER EVERY WAVE.',
+];
+const HANGAR_QUOTE_TIME = 9;
+let hangarQuote = { i: 0, t: 0, wrap: null };
+function newHangarQuote() {
+  let i = (Math.random() * HANGAR_QUOTES.length) | 0;
+  if (i === hangarQuote.i) i = (i + 1) % HANGAR_QUOTES.length;
+  hangarQuote = { i, t: 0, wrap: null };
+}
+function updateHangarQuote(dt) {
+  const q = hangarQuote, len = HANGAR_QUOTES[q.i].length;
+  const before = Math.floor(q.t * TYPE_CPS);
+  q.t += dt;
+  const after = Math.floor(q.t * TYPE_CPS);
+  if (after < len && Math.floor(after / 3) > Math.floor(before / 3)) play('blip');
+  if (q.t >= HANGAR_QUOTE_TIME) newHangarQuote();
+}
+function drawHangarHale() {
+  const x = 230, y = 46, w = 370, h = 40, q = hangarQuote, text = HANGAR_QUOTES[q.i];
+  box(x, y, w, h, '#0c0a1c', '#3c3c64');
+  const n = Math.floor(q.t * TYPE_CPS), talking = n < text.length;
+  ctx.fillStyle = '#06060e'; ctx.fillRect(x + 4, y + 4, 32, 32);
+  ctx.drawImage(halePortraits[talking && ((time * 8) | 0) % 2 ? 1 : 0], x + 4, y + 4, 32, 32);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  for (let yy = y + 5; yy < y + 36; yy += 3) ctx.fillRect(x + 4, yy, 32, 1);
+  const lines = q.wrap || (q.wrap = wrapText(text, w - 52, 2));
+  typeLines(lines.slice(0, 2), n, x + 44, y + 7, 2, 15, '#fcfcfc');
+}
+
+// ============================================================
+//  ARCADE: the game opens on a 3D arcade cabinet in a dark arcade, its screen showing the live
+//  title screen. SPACE dollies a perspective camera into the screen until it fills the view,
+//  and the real title screen takes over on the very same frame.
+//  World units: x right, y down, z away from you; the cabinet screen sits at z = CAB.zS.
+// ============================================================
+const CAB = { F: 800, D0: 1350, ey0: -30, zS: 10, sh: 240, top: 24 };
+const ZOOM_TIME = 1.7;
+// the side profile of the cabinet as (z, y): back top, marquee, bezel, control panel, kick plate
+const CAB_PROF = [[300, -250], [-60, -250], [-60, -170], [-20, -150], [-20, 150], [-170, 195], [-170, 235],
+                  [-60, 255], [-60, 600], [300, 600]];
+// the cosmic backdrop, in idle screen pixels around the horizon point behind the cabinet
+const ARCADE_STARS = Array.from({ length: 380 }, (_, i) => {
+  const r = k => hash2(i, k, 31);
+  return { x: (r(1) - 0.5) * 2000, y: 8 + r(2) * 420, s: r(3) < 0.06 ? 3 : r(3) < 0.35 ? 2 : 1,
+           col: ['#fcfcfc', '#b8f8fc', '#7cc4fc', '#e8f4fc'][(r(4) * 4) | 0], tw: 1 + r(5) * 3, ph: r(6) * 6 };
+});
+const ARCADE_NEBULA = [
+  [-420, 200, 300, 'rgba(20,80,176,0.45)'], [-260, 280, 200, 'rgba(60,188,252,0.30)'], [420, 230, 280, 'rgba(40,120,252,0.42)'],
+  [640, 150, 220, 'rgba(20,90,200,0.38)'], [560, 300, 180, 'rgba(124,248,252,0.22)'], [-700, 130, 240, 'rgba(48,132,156,0.35)'],
+  [0, 330, 380, 'rgba(30,100,220,0.25)'], [-90, 160, 160, 'rgba(88,168,60,0.12)'],
+];
+let arcadePlanet = null;   // the Moon, rendered on first use
+let arcadeZoom = -1;          // seconds into the zoom; -1 = waiting for SPACE
+let titleInCab = false;       // drawing the title inside the cabinet: no prompt, no audio icons
+let cabScreen = null, cabCtx = null, cabMarq = null, cam = null;
+const txtCache = {};
+function textCanvas(text, sc, col) {
+  const key = text + '|' + sc + '|' + col;
+  if (txtCache[key]) return txtCache[key];
+  const c = document.createElement('canvas');
+  c.width = textW(text, sc) + 2; c.height = 5 * sc + 2;
+  const real = ctx; ctx = c.getContext('2d');
+  try { drawText(text, 1, 1, sc, col, 'left', false); } finally { ctx = real; }
+  return (txtCache[key] = c);
+}
+// The cabinet turns toward the mouse: yaw about its vertical axis, then pitch, around CAB_PIVOT.
+const CAB_PIVOT = [0, 200, 60], CAB_YAW = 0.22, CAB_PITCH = 0.09;
+let mouseAim = { x: 0, y: 0 }, cabRot = { yaw: 0, pitch: 0 };
+function cabRotate(x, y, z, yaw, pitch) {
+  const [px, py, pz] = CAB_PIVOT;
+  x -= px; y -= py; z -= pz;
+  let c = Math.cos(yaw), s = Math.sin(yaw);
+  [x, z] = [x * c - z * s, x * s + z * c];
+  c = Math.cos(pitch); s = Math.sin(pitch);
+  [y, z] = [y * c - z * s, y * s + z * c];
+  return [x + px, y + py, z + pz];
+}
+// camera position in cabinet space (undo pitch, then yaw), for deciding which faces it can see
+function camInCab() {
+  const [px, py, pz] = CAB_PIVOT, { yaw, pitch } = cam.rot;
+  let x = cam.ex - px, y = cam.ey - py, z = -cam.D - pz;
+  let c = Math.cos(-pitch), s = Math.sin(-pitch);
+  [y, z] = [y * c - z * s, y * s + z * c];
+  c = Math.cos(-yaw); s = Math.sin(-yaw);
+  [x, z] = [x * c - z * s, x * s + z * c];
+  return [x + px, y + py, z + pz];
+}
+const projW = (x, y, z) => { const k = CAB.F / (z + cam.D); return [cam.cx + (x - cam.ex) * k, cam.cy + (y - cam.ey) * k, z + cam.D]; };
+const proj = (x, y, z) => projW(...cabRotate(x, y, z, cam.rot.yaw, cam.rot.pitch));
+function poly3(pts, fill, world = false) {
+  const q = pts.map(p => (world ? projW : proj)(p[0], p[1], p[2]));
+  if (q.some(p => p[2] < 20)) return;
+  ctx.beginPath();
+  q.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill();
+}
+// a quad across the cabinet's width between two (z, y) profile points
+const slab = (hw, a, b, fill) => poly3([[-hw, a[1], a[0]], [hw, a[1], a[0]], [hw, b[1], b[0]], [-hw, b[1], b[0]]], fill);
+// a front-facing rectangle on the cabinet
+const rect3 = (x0, y0, x1, y1, z, fill) => poly3([[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], fill);
+const quadPath = q => { q.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); };
+// Draw an image onto a front-facing cabinet rectangle that may be turned: split into a grid of
+// small cells, each drawn with its own affine transform, which follows the perspective closely.
+function image3(img, x0, y0, x1, y1, z, n = 8) {
+  imagePlane(img, [x0, y0, z], [x1 - x0, 0, 0], [0, y1 - y0, 0], n);
+}
+// Same, for any flat parallelogram on the cabinet: corner o, image right edge along u, down along v.
+function imagePlane(img, o, u, v, n = 8) {
+  const sw = img.width / n, shh = img.height / n;
+  const at = (i, j) => proj(o[0] + u[0] * i / n + v[0] * j / n, o[1] + u[1] * i / n + v[1] * j / n, o[2] + u[2] * i / n + v[2] * j / n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const a = at(i, j), b = at(i + 1, j), c = at(i, j + 1);
+    if (a[2] < 20) continue;
+    // overlap each cell by about 1.5 screen pixels so no seams show between them
+    const ox = Math.min(i < n - 1 ? 1.5 * sw / Math.max(1, Math.hypot(b[0] - a[0], b[1] - a[1])) : 0, sw * 0.5);
+    const oy = Math.min(j < n - 1 ? 1.5 * shh / Math.max(1, Math.hypot(c[0] - a[0], c[1] - a[1])) : 0, shh * 0.5);
+    ctx.setTransform((b[0] - a[0]) / sw, (b[1] - a[1]) / sw, (c[0] - a[0]) / shh, (c[1] - a[1]) / shh, a[0], a[1]);
+    ctx.drawImage(img, i * sw, j * shh, sw + ox, shh + oy, 0, 0, sw + ox, shh + oy);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+function renderCabScreen() {
+  if (!cabScreen || cabScreen.width !== W) {
+    cabScreen = document.createElement('canvas'); cabScreen.width = W; cabScreen.height = H;
+    cabCtx = cabScreen.getContext('2d'); cabCtx.imageSmoothingEnabled = false;
+  }
+  const real = ctx; ctx = cabCtx;
+  titleInCab = arcadeZoom < 0;
+  try { drawBackdrop(); drawTitle(); } finally { ctx = real; titleInCab = false; }
+}
+function marquee(w) {
+  if (cabMarq && cabMarq.width === w) return cabMarq;
+  const c = cabMarq = document.createElement('canvas');
+  c.width = w; c.height = 80;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 80);
+  gr.addColorStop(0, '#24105c'); gr.addColorStop(1, '#4c0c5c');
+  g.fillStyle = gr; g.fillRect(0, 0, w, 80);
+  for (let i = 0; i < 40; i++) { g.fillStyle = i % 3 ? '#7c7cbc' : '#fcfcfc'; g.fillRect((i * 97) % w, (i * 37) % 76 + 2, 2, 2); }
+  g.fillStyle = '#f83800'; g.fillRect(0, 0, w, 5); g.fillRect(0, 75, w, 5);
+  g.fillStyle = '#f8d878'; g.fillRect(0, 5, w, 2); g.fillRect(0, 73, w, 2);
+  const t = textCanvas('STAR SENTINEL', 5, '#f8d878'), o = textCanvas('STAR SENTINEL', 5, '#a83800');
+  g.drawImage(o, Math.round(w / 2 - t.width / 2) + 4, 30); g.drawImage(t, Math.round(w / 2 - t.width / 2), 26);
+  return c;
+}
+function drawArcade() {
+  renderCabScreen();
+  const { F, zS, sh, D0, ey0 } = CAB;
+  const sw = sh * W / H, hw = Math.round(sw / 2 + 46);
+  const t = arcadeZoom < 0 ? 0 : Math.min(1, arcadeZoom / ZOOM_TIME), e = t * t * (3 - 2 * t);
+  // camera: starts up and to the right of the cabinet, ends square-on with the screen filling the view
+  const ex0 = hw + 300, s0 = F / (D0 + zS);
+  const cx0 = W / 2 + ex0 * s0, cy0 = CAB.top + (250 + ey0) * F / (D0 - 60);
+  const X0 = W / 2, Y0 = cy0 - ey0 * s0;
+  const D1 = F * sh / H - zS, D = D0 * Math.pow(D1 / D0, e), s = F / (zS + D);
+  const ex = ex0 * (1 - e), ey = ey0 * (1 - e);
+  cam = { D, ex, ey, cx: X0 + (W / 2 - X0) * e + ex * s, cy: Y0 + (H / 2 - Y0) * e + ey * s,
+          rot: { yaw: cabRot.yaw * (1 - e), pitch: cabRot.pitch * (1 - e) } };
+  const [cex, cey, cez] = camInCab();
+
+  // ---- the scene: synthwave in deep space. Stars, nebulae, a ringed striped giant on the horizon
+  // and a small pixel planet stand at the far edge of the floor (zFar). They're laid out in
+  // "idle screen pixels" around an anchor right behind the cabinet at rest, then projected, so
+  // they scale and slide with the camera.
+  const zNear = 40 - D, zFar = 3000;
+  const kF0 = F / (zFar + D0), kF = F / (zFar + D), sc = kF / kF0;
+  const xAnchor = ex0 - (cx0 - W / 2) / kF0;
+  const bp = (px, py) => projW(xAnchor + px / kF0, 600 - py / kF0, zFar);   // py: pixels above the horizon
+  const [, hY] = bp(0, 0);
+  const sky = ctx.createLinearGradient(0, 0, 0, hY);
+  sky.addColorStop(0, '#01030c'); sky.addColorStop(0.5, '#041030'); sky.addColorStop(0.82, '#0a2a6c'); sky.addColorStop(1, '#2c7ce0');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, hY);
+  // nebula clouds, added as light
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const [px, py, r, col] of ARCADE_NEBULA) {
+    const [X, Y] = bp(px, py), R = r * sc, g = ctx.createRadialGradient(X, Y, 0, X, Y, R);
+    g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(X - R, Y - R, R * 2, R * 2);
+  }
+  ctx.restore();
+  // stars, twinkling
+  for (const st of ARCADE_STARS) {
+    const [X, Y] = bp(st.x, st.y);
+    if (Y > hY - 2) continue;
+    ctx.globalAlpha = 0.45 + 0.55 * Math.abs(Math.sin(time * st.tw + st.ph));
+    ctx.fillStyle = st.col; ctx.fillRect(Math.round(X), Math.round(Y), st.s, st.s);
+    if (st.s > 2) { ctx.fillRect(Math.round(X) - 2, Math.round(Y) + 1, st.s + 4, 1); ctx.fillRect(Math.round(X) + 1, Math.round(Y) - 2, 1, st.s + 4); }
+  }
+  ctx.globalAlpha = 1;
+  // a shooting star every few seconds
+  { const n = Math.floor(time / 3.5), ph = (time % 3.5) / 0.7;
+    if (ph < 1) {
+      const r = k => hash2(n, k, 77);
+      const [X, Y] = bp(-500 + r(1) * 1100, 250 + r(2) * 60), len = 140 * sc, dx = -0.85, dy = 0.45;
+      const hx = X + dx * len * ph * 2, hy = Y + dy * len * ph * 2;
+      const g = ctx.createLinearGradient(hx, hy, hx - dx * len, hy - dy * len);
+      g.addColorStop(0, `rgba(255,255,255,${1 - ph})`); g.addColorStop(1, 'rgba(124,248,252,0)');
+      ctx.strokeStyle = g; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - dx * len, hy - dy * len); ctx.stroke();
+    }
+  }
+  // the Moon, up in the sky
+  { if (!arcadePlanet) arcadePlanet = renderMoon(22);
+    const [X, Y] = bp(-370, 195), w = arcadePlanet.width * 2 * sc;
+    ctx.drawImage(arcadePlanet, X - w / 2, Y - w / 2, w, w); }
+  // Earth rising over the horizon: the same dithered pixel globe as the ending, with a soft
+  // blue glow around it. The floor (drawn next) hides its lower half below the horizon.
+  if (!spinEarth) spinEarth = makeSpinEarth(EARTH_R);
+  const globe = spinEarth.draw(time * EARTH_SPIN);
+  const [eX, eY] = bp(0, 70), ePs = 3 * sc, eW = globe.width * ePs;
+  const halo = ctx.createRadialGradient(eX, eY, EARTH_R * ePs * 0.9, eX, eY, EARTH_R * ePs * 1.7);
+  halo.addColorStop(0, 'rgba(60,160,252,0.35)'); halo.addColorStop(1, 'rgba(60,160,252,0)');
+  ctx.fillStyle = halo; ctx.fillRect(eX - eW, eY - eW, eW * 2, eW * 2);
+  ctx.drawImage(globe, eX - eW / 2, eY - eW / 2, eW, eW);
+  // the floor: deep ocean navy, glowing at the horizon, with a neon grid in Earth's blues
+  const floor = ctx.createLinearGradient(0, hY, 0, H);
+  floor.addColorStop(0, '#0a2a6c'); floor.addColorStop(0.25, '#061840'); floor.addColorStop(1, '#020818');
+  ctx.fillStyle = floor; ctx.fillRect(0, hY, W, H - hY);
+  // the grid turns with the cabinet (left/right only, so the floor stays flat); each line is
+  // clipped between the camera and the far edge of the floor
+  ctx.save();
+  ctx.strokeStyle = '#2c7ce0'; ctx.lineWidth = 1.5; ctx.shadowColor = '#3cbcfc'; ctx.shadowBlur = 8;   // Earth's ocean and atmosphere
+  ctx.beginPath();
+  const gridLine = (x0, z0, x1, z1) => {
+    const a = cabRotate(x0, 600, z0, cam.rot.yaw, 0), b = cabRotate(x1, 600, z1, cam.rot.yaw, 0);
+    let t0 = 0, t1 = 1;
+    const dz = b[2] - a[2];
+    for (const [lim, keepAbove] of [[zNear, true], [zFar, false]]) {
+      if (Math.abs(dz) < 1e-6) { if (keepAbove ? a[2] < lim : a[2] > lim) return; continue; }
+      const t = (lim - a[2]) / dz;
+      if ((dz > 0) === keepAbove) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+    }
+    if (t0 >= t1) return;
+    const at = t => projW(a[0] + (b[0] - a[0]) * t, 600, a[2] + dz * t);
+    const p = at(t0), q = at(t1);
+    ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+  };
+  for (let k = -6000; k <= 6000; k += 150) { gridLine(k, -6000, k, 6000); gridLine(-6000, k, 6000, k); }
+  ctx.stroke();
+  ctx.restore();
+  // a hot line of light along the horizon
+  const hg = ctx.createLinearGradient(0, hY - 14, 0, hY + 22);
+  hg.addColorStop(0, 'rgba(60,188,252,0)'); hg.addColorStop(0.4, 'rgba(124,196,252,0.7)'); hg.addColorStop(1, 'rgba(60,188,252,0)');
+  ctx.fillStyle = hg; ctx.fillRect(0, hY - 14, W, 36);
+  ctx.fillStyle = '#b8f8fc'; ctx.fillRect(0, Math.round(hY), W, 2);
+  // screen light spilling onto the floor, and the cabinet's shadow
+  const glow = (x, y, z, r, col) => {
+    const [X, Y, d] = projW(x, y, z); if (d < 20) return;
+    const R = r * F / d, g = ctx.createRadialGradient(X, Y, 0, X, Y, R);
+    g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(X - R, Y - R, R * 2, R * 2);
+  };
+  glow(0, 600, -260, 420, 'rgba(60,188,252,0.18)');
+  poly3([[-hw - 30, 600, -90], [hw + 30, 600, -90], [hw + 50, 600, 330], [-hw - 10, 600, 330]], 'rgba(0,0,0,0.6)');
+
+  // ---- the cabinet, front faces first (body, control panel, marquee), then the screen
+  const P = CAB_PROF;
+  slab(hw, P[7], P[8], '#1c1440');
+  rect3(-hw, 560, hw, 600, -61, '#0c0a1c');
+  { // coin door with two glowing slots
+    rect3(-70, 330, 70, 470, -61, '#2a2a3c');
+    rect3(-70, 330, 70, 336, -61.5, '#3a3a50');
+    for (const cx of [-40, 10]) {
+      rect3(cx, 360, cx + 30, 388, -62, ((time * 2) | 0) % 2 ? '#f83800' : '#a82000');
+      rect3(cx + 13, 366, cx + 17, 382, -62.5, '#100808');
+    }
+    rect3(-50, 420, 50, 440, -62, '#14141c');
+  }
+  slab(hw, P[5], P[6], '#140e2c');
+  { const a = P[5], b = P[6]; poly3([[-hw, a[1] + 14, a[0]], [hw, a[1] + 14, a[0]], [hw, a[1] + 20, b[0]], [-hw, a[1] + 20, b[0]]], '#3cbcfc'); }
+  slab(hw, P[4], P[5], '#2c2450');
+  slab(hw, P[2], P[3], '#100c20');
+  rect3(-hw + 20, -158, hw - 20, -154, -40, '#b8f8fc');
+  ctx.imageSmoothingEnabled = true; image3(marquee(hw * 2), -hw, -250, hw, -170, -60, 4); ctx.imageSmoothingEnabled = false;
+
+  // screen: the live title screen behind glass, recessed into the bezel
+  // dark backing across the whole bezel opening, so nothing behind the cabinet can show through
+  { const ho = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => proj(u * (sw / 2 + 10), v * (sh / 2 + 10), -20));
+    if (ho.every(p => p[2] > 20)) { ctx.fillStyle = '#06060e'; ctx.beginPath(); quadPath(ho); ctx.fill(); } }
+  const sq = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => proj(u * sw / 2, v * sh / 2, zS));
+  const sx = Math.min(...sq.map(p => p[0])), sy = Math.min(...sq.map(p => p[1]));
+  const sW = Math.max(...sq.map(p => p[0])) - sx, sH = Math.max(...sq.map(p => p[1])) - sy;
+  if (e >= 0.999) { ctx.drawImage(cabScreen, sx, sy, sW, sH); }   // square-on at the end: a plain 1:1 copy
+  else { ctx.imageSmoothingEnabled = true; image3(cabScreen, -sw / 2, -sh / 2, sw / 2, sh / 2, zS); ctx.imageSmoothingEnabled = false; }
+  const a = 1 - e;
+  if (a > 0.01) {
+    ctx.save(); ctx.beginPath(); quadPath(sq); ctx.clip();
+    ctx.fillStyle = `rgba(0,0,0,${0.22 * a})`;
+    const step = Math.max(2, sH / 110);
+    for (let y = sy; y < sy + sH; y += step) ctx.fillRect(sx, y, sW, Math.max(1, step / 2.5));
+    const v = ctx.createRadialGradient(sx + sW / 2, sy + sH / 2, sH * 0.35, sx + sW / 2, sy + sH / 2, sW * 0.7);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, `rgba(0,0,0,${0.55 * a})`);
+    ctx.fillStyle = v; ctx.fillRect(sx, sy, sW, sH);
+    const r = ctx.createLinearGradient(sx, sy, sx + sW * 0.6, sy + sH);
+    r.addColorStop(0, `rgba(255,255,255,${0.12 * a})`); r.addColorStop(0.45, `rgba(255,255,255,${0.03 * a})`); r.addColorStop(0.46, 'rgba(255,255,255,0)');
+    ctx.fillStyle = r; ctx.fillRect(sx, sy, sW, sH);
+    ctx.restore();
+  }
+  // recess walls between the bezel opening and the glass (only the ones facing the camera)
+  const m = 10, hx = sw / 2 + m, hy = sh / 2 + m, bx = sw / 2, by = sh / 2, zb = -20;
+  // each wall slants inward from the opening (z = zb) to the glass (z = zS); it faces the camera
+  // when the camera is on the inner side of the wall's plane, taken at the camera's own depth
+  const inset = m * (cez - zb) / (zS - zb);    // how far the wall's plane has moved in at that depth
+  if (cex > -hx + inset) poly3([[-hx, -hy, zb], [-bx, -by, zS], [-bx, by, zS], [-hx, hy, zb]], '#141428');
+  if (cex < hx - inset) poly3([[hx, -hy, zb], [bx, -by, zS], [bx, by, zS], [hx, hy, zb]], '#141428');
+  if (cey > -hy + inset) poly3([[-hx, -hy, zb], [hx, -hy, zb], [bx, -by, zS], [-bx, -by, zS]], '#0c0c1c');
+  if (cey < hy - inset) poly3([[-hx, hy, zb], [hx, hy, zb], [bx, by, zS], [-bx, by, zS]], '#1c1c34');
+  { // bezel: a black frame around the opening
+    const corners = (w, h) => [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => proj(x, y, zb));
+    const o = corners(hw, 150), i = corners(hx, hy);
+    if (o.every(p => p[2] > 20)) {
+      ctx.beginPath(); quadPath(o); quadPath(i);
+      ctx.fillStyle = '#0a0a14'; ctx.fill('evenodd');
+      ctx.strokeStyle = '#2c2c48'; ctx.lineWidth = 2; ctx.beginPath(); quadPath(i); ctx.stroke();
+    }
+  }
+
+  // ---- side panel (only while the camera is off to its side), side art, and neon trim
+  const side = x => { ctx.beginPath(); P.forEach(([z, y], i) => { const [X, Y] = proj(x, y, z); i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y); }); ctx.closePath(); };
+  if (cex < -hw) { side(-hw); ctx.fillStyle = '#20164a'; ctx.fill(); }
+  if (cex > hw) {
+    side(hw); ctx.fillStyle = '#20164a'; ctx.fill();
+    poly3([[hw, -40, 290], [hw, 60, 290], [hw, 470, -50], [hw, 370, -50]], '#f83800');
+    poly3([[hw, 80, 290], [hw, 120, 290], [hw, 530, -50], [hw, 490, -50]], '#f8d878');
+    poly3([[hw, -230, 290], [hw, -200, 290], [hw, -200, -50], [hw, -230, -50]], '#3cbcfc');
+    // the title, running up the side along the stripes: reads from the front-bottom toward the back-top
+    const txt = textCanvas('STAR SENTINEL', 5, '#f8d878'), shd = textCanvas('STAR SENTINEL', 5, '#a83800');
+    const L = Math.hypot(340, 410), dz = 340 / L, dy = -410 / L;          // along the stripes, going up
+    const len = 380, ht = len * txt.height / txt.width;                     // world size of the lettering
+    const cz = 89, cy = 139;                                                // centre, just above the red stripe
+    // text "down" is (-dy, dz) in (z, y): perpendicular to the baseline, pointing toward the stripe
+    const down = [0, dz * ht, -dy * ht], right = [0, dy * len, dz * len];
+    const o = [hw, cy - (right[1] + down[1]) / 2, cz - (right[2] + down[2]) / 2];   // top-left corner
+    const off = [hw, o[1] + dz * 4, o[2] - dy * 4];                                 // drop shadow, nudged down
+    ctx.imageSmoothingEnabled = true;
+    imagePlane(shd, off, right, down, 6);
+    imagePlane(txt, o, right, down, 6);
+    ctx.imageSmoothingEnabled = false;
+  }
+  const trim = (x, from, to) => {
+    ctx.beginPath();
+    for (let i = from; i <= to; i++) { const [X, Y] = proj(x, P[i][1], P[i][0]); i === from ? ctx.moveTo(X, Y) : ctx.lineTo(X, Y); }
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.strokeStyle = '#3cbcfc'; ctx.shadowColor = '#3cbcfc'; ctx.shadowBlur = 10;
+  ctx.lineWidth = Math.max(2, 7 * F / (D - 60)); ctx.lineJoin = 'round';
+  trim(-hw, cex < -hw ? 0 : 1, 8);
+  trim(hw, cex > hw ? 0 : 1, 8);
+  ctx.restore();
+
+  // ---- controls on the panel: a joystick and six buttons
+  const onPanel = (x, v) => [x, P[4][1] + (P[5][1] - P[4][1]) * v, P[4][0] + (P[5][0] - P[4][0]) * v];
+  const button = (x, v, col, r) => {
+    const [px, py, pz] = onPanel(x, v), [X, Y, d] = proj(px, py, pz), [, Y2] = proj(px, py - 6, pz);
+    if (d < 20) return;
+    const R = r * F / d;
+    ctx.fillStyle = '#06060c'; ctx.beginPath(); ctx.ellipse(X, Y, R * 1.15, R * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = mixHex(col, [0, 0, 0], 0.4); ctx.beginPath(); ctx.ellipse(X, (Y + Y2) / 2, R, R * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(X, Y2, R, R * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+  };
+  { // joystick
+    const [px, py, pz] = onPanel(-hw * 0.45, 0.5), [X, Y, d] = proj(px, py, pz), [X2, Y2] = proj(px, py - 42, pz);
+    if (d > 20) {
+      const k = F / d;
+      ctx.fillStyle = '#06060c'; ctx.beginPath(); ctx.ellipse(X, Y, 22 * k, 10 * k, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#7c7c9c'; ctx.lineWidth = Math.max(1, 5 * k);
+      ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X2, Y2); ctx.stroke();
+      ctx.fillStyle = '#f83800'; ctx.beginPath(); ctx.arc(X2, Y2, 13 * k, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fca044'; ctx.beginPath(); ctx.arc(X2 - 4 * k, Y2 - 4 * k, 4 * k, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  [['#f83800', 0.05], ['#f8d878', 0.3], ['#3cbcfc', 0.55]].forEach(([c, f]) => { button(hw * f, 0.38, c, 13); button(hw * f + 8, 0.72, c, 13); });
+  button(-hw * 0.05, 0.12, '#fcfcfc', 7);
+
+  // ---- outside the machine: the prompt
+  if (arcadeZoom < 0 && blink()) drawText('PRESS SPACE TO START', W / 2, H - 42, 3, '#fcfcfc');
+}
+
+function drawBriefing() {
+  const img = occupiedEarth(), s = img.width * 2;
+  ctx.drawImage(img, Math.round(W / 2 - s / 2), 175 - s / 2, s, s);
+  if (story) drawTransmission(400);
+  drawText('ENTER  SKIP BRIEFING', W / 2, H - 22, 2, '#7c7c9c');
+  drawAudioIcons();
 }
 const planetT = PLANET_LAYERS.map(l => rand(l.gap[0], l.gap[1]) * 0.5);
 function spawnPlanet(li, y) {
@@ -1770,7 +2553,7 @@ function drawPlanets() {
   }
 }
 
-function resetGame() {
+function resetGame(fromHangar = false) {
   applyWidth();   // pick up any window resize before the run locks the field width
   const hull = curShip().hull + (hasMod('plating') ? modStat('plating').hearts : 0);
   player = { x: W / 2, y: H - 60, lives: hull, maxLives: hull, inv: 0, cds: [0, 0, 0], dead: false, deadT: 0,
@@ -1783,8 +2566,9 @@ function resetGame() {
   rs = freshRunStats();
   paused = false;
   enemies = []; groups = []; bosses = []; pBullets = []; eBullets = []; rockets = []; particles = []; popups = []; arcs = [];
+  restoreAutoFire();
   startMusic();
-  startWaveIntro();
+  startLaunch(fromHangar);
 }
 function startWaveIntro() {
   wave = makeWave(waveIdx);
@@ -2491,6 +3275,7 @@ function damagePlayer(n) {
   }
 }
 
+function restoreAutoFire() { if (endAutoFire !== null) { save.autoFire = endAutoFire; endAutoFire = null; } }
 function endRun(win = false) {
   state = 'gameover';
   victory = win;
@@ -2537,6 +3322,8 @@ function saveBest() {
 // ============================================================
 const TABS = ['SHIPS', 'WEAPONS', 'MODULES', 'HISTORY'];
 function openShop() {
+  restoreAutoFire();
+  newHangarQuote();
   state = 'shop';
   resetAsk = false;
   acceptT = 0.25;
@@ -2746,8 +3533,17 @@ function update(dt) {
   if (titleMsgT > 0) titleMsgT -= dt;
   if (shopFlashT > 0) shopFlashT -= dt;
 
-  if (state === 'shop') updatePreview(dt);
-  if (state === 'title' || state === 'shop') applyWidth();
+  if (state === 'shop') { updatePreview(dt); updateHangarQuote(dt); }
+  if (state === 'title' || state === 'shop' || state === 'briefing' || state === 'arcade') applyWidth();
+  if (state === 'arcade') {
+    const f = Math.min(1, dt * 5);
+    cabRot.yaw += (mouseAim.x * CAB_YAW - cabRot.yaw) * f;
+    cabRot.pitch += (-mouseAim.y * CAB_PITCH - cabRot.pitch) * f;
+    if (arcadeZoom >= 0 && (arcadeZoom += dt) >= ZOOM_TIME) { state = 'title'; arcadeZoom = -1; }
+    spaceQueued = false; return;
+  }
+  if (state === 'briefing') { if (story) updateStory(dt); spaceQueued = false; return; }
+  if (state === 'launch') { updateLaunch(dt); spaceQueued = false; return; }
   if (state === 'title' || state === 'gameover' || state === 'shop') { spaceQueued = false; return; }
 
   updatePlayer(dt);
@@ -2786,8 +3582,8 @@ function update(dt) {
     earth.t += dt;
     const f = Math.min(1, earth.t / 6), e = f * f * (3 - 2 * f);
     earth.y = earth.y0 + (H + 130 - earth.y0) * e;
-    stateT -= dt;
-    if (stateT <= 0) endRun(true);
+    if (story) updateStory(dt);
+    else if (earth.t >= 6.5 && !earth.talked) { earth.talked = true; startStory(HOMECOMING, () => endRun(true)); }
   }
 }
 
@@ -2810,9 +3606,10 @@ function updatePlayer(dt) {
   updateModules(dt);
 
   // each unlocked slot fires its own weapon on its own cooldown
-  const manual = keys.Enter || spaceQueued;
+  const armed = state !== 'ending';   // after victory you can only steer
+  const manual = armed && (keys.Enter || spaceQueued);
   if (manual && player.cloak > 0) breakCloak();
-  const firing = manual || (save.autoFire && !(player.cloak > 0));   // auto fire holds while cloaked
+  const firing = manual || (armed && save.autoFire && !(player.cloak > 0));   // auto fire holds while cloaked
   const sw = shipSpr().width;
   let sound = null;
   for (let k = 0; k < 3; k++) {
@@ -2862,7 +3659,7 @@ function updateModules(dt) {
 }
 const playing = () => state === 'intro' || state === 'play' || state === 'cleared' || state === 'ending';
 function tryDodge() {
-  if (!player || player.dead || !playing() || !hasMod('boost')) return;
+  if (!player || player.dead || !playing() || state === 'ending' || !hasMod('boost')) return;
   if (player.dodgeCd > 0 || player.dodgeT > 0) { play('deny'); return; }
   const st = modStat('boost');
   let dx = player.mx || 0, dy = player.my || 0;
@@ -2880,7 +3677,7 @@ function breakCloak() {
   popups.push({ x: player.x, y: player.y - 30, t: 0.9, text: 'CLOAK BROKEN', col: '#d800cc' });
 }
 function tryCloak() {
-  if (!player || player.dead || !playing() || !hasMod('stealth')) return;
+  if (!player || player.dead || !playing() || state === 'ending' || !hasMod('stealth')) return;
   if (player.cloak > 0 || player.cloakCd > 0) { play('deny'); return; }
   const st = modStat('stealth');
   player.cloak = st.dur; player.cloakCd = st.dur + st.cd;
@@ -3646,7 +4443,8 @@ function drawParticles() {
   }
 }
 
-function draw() {
+// space, stars and planets behind everything (also drawn into the arcade cabinet's screen)
+function drawBackdrop() {
   // space gets redder and the stars stretch into streaks as the run speeds up
   const heat = Math.min(1, (bgMul - 1) / 3.6);
   ctx.fillStyle = `rgb(${5 + 21 * heat | 0},${3 + heat | 0},${15 + heat | 0})`;
@@ -3659,6 +4457,10 @@ function draw() {
   drawPlanets();
   drawEarth();
   drawMetal();
+}
+function draw() {
+  if (state === 'arcade') { drawArcade(); drawAudioIcons(); drawDev(); return; }
+  drawBackdrop();
 
   if (state === 'shop') {
     // the hangar is laid out for 960 wide: draw it centred with W pinned to 960
@@ -3674,18 +4476,23 @@ function draw() {
   ctx.save();
   const amp = paused ? 0 : shake > 0 ? 3 : Math.round(quake);
   if (amp) ctx.translate(((Math.random() * (amp * 2 + 1)) | 0) - amp, ((Math.random() * (amp * 2 + 1)) | 0) - amp);
-  if (state !== 'title') drawWorld();
-  if (dev.on && dev.hitbox && state !== 'title') drawDevHitboxes();
+  const inRun = state !== 'title' && state !== 'briefing';
+  if (state === 'launch' && launch) drawLaunchBay();
+  if (inRun) drawWorld();
+  if (dev.on && dev.hitbox && inRun) drawDevHitboxes();
   drawParticles();
   for (const p of popups) drawText(p.text, p.x, p.y, 2, p.col);
   ctx.restore();
-  if (flashT > 0 && state !== 'title') {
+  if (flashT > 0 && inRun) {
     ctx.fillStyle = `rgba(252,252,252,${Math.min(0.85, flashT / flashMax * 0.85)})`;
     ctx.fillRect(0, 0, W, H);
   }
 
   if (state === 'title') drawTitle();
+  else if (state === 'briefing') drawBriefing();
+  else if (state === 'launch') drawAudioIcons();
   else drawHUD();
+  if (state === 'ending' && story) drawTransmission(130);
 
   if (state === 'intro') {
     drawText(waveIdx === MAX_WAVES - 1 ? 'FINAL WAVE' : 'WAVE ' + (waveIdx + 1), W / 2, 250, 8, '#f8d878');
@@ -3699,10 +4506,11 @@ function draw() {
     dim(victory ? 0.3 : 0.55);
     if (victory) {
       drawText('VICTORY!', W / 2, 150, 7, '#58d854');
-      drawText('EARTH IS SAFE', W / 2, 220, 4, '#3cbcfc');
+      drawText('EARTH IS FREE', W / 2, 220, 4, '#3cbcfc');
       drawText('ALL ' + MAX_WAVES + ' WAVES CLEARED', W / 2, 260, 3, '#f8d878');
     } else {
-      drawText('GAME OVER', W / 2, 190, 7, '#f83800');
+      drawText('GAME OVER', W / 2, 180, 7, '#f83800');
+      drawText('EARTH REMAINS IN DOMINION HANDS', W / 2, 228, 2, '#bcbcbc');
       drawText('YOU REACHED WAVE ' + (waveIdx + 1), W / 2, 260, 3, '#bcbcbc');
     }
     drawScoreSummary(300);
@@ -4105,6 +4913,7 @@ function drawAudioIcons() {
 function drawTitle() {
   drawText('STAR', W / 2, 90, 9, '#3cbcfc');
   drawText('SENTINEL', W / 2, 150, 7, '#fcfcfc');
+  drawText('TAKE BACK EARTH', W / 2, 198, 2, '#f83800');
 
   blit(shipSpr(), W / 2, 255 + Math.round(Math.sin(time * 3) * 4));
 
@@ -4125,11 +4934,11 @@ function drawTitle() {
     drawText(b, W / 2 + 12, 350 + i * 18, 2, '#fcfcfc', 'left');
   });
 
-  if (blink()) drawText('PRESS SPACE TO START', W / 2, 530, 3, '#fcfcfc');
+  if (!titleInCab && blink()) drawText('PRESS SPACE TO START', W / 2, 530, 3, '#fcfcfc');
   if (best > 0) drawText('BEST ' + best, W / 2, 575, 2, '#f8d878');
   if (titleMsgT > 0 && titleMsg) drawText(titleMsg.text, W / 2, 600, 2, titleMsg.col);
   drawText('VIBED BY EDDY', 12, H - 16, 2, '#7c7c9c', 'left');
-  drawAudioIcons();
+  if (!titleInCab) drawAudioIcons();
 }
 
 function costText(cost, rx, y, sc = 2) {   // right-aligned stardust price with gem icon
@@ -4154,6 +4963,7 @@ function statBar(label, x, y, val, max, cur, txt) {
 
 function drawShop() {
   drawText('HANGAR', W / 2, 18, 5, '#3cbcfc');
+  drawHangarHale();
   const bank = String(save.dust);
   drawDustIcon(52, 63, 2);
   drawText(bank, 64, 56, 3, '#7cf8fc', 'left');
@@ -4924,10 +5734,14 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyM') setMusic(!musicOn);
   if (e.code === 'KeyN' && !resetAsk) setSfx(!sfxOn);
   // Q toggles auto fire (in the hangar Q is 'previous tab' instead)
-  if (e.code === 'KeyQ' && !e.repeat && !resetAsk && state !== 'shop') { save.autoFire = !save.autoFire; play('select'); }
+  if (e.code === 'KeyQ' && !e.repeat && !resetAsk && state !== 'shop' && state !== 'ending') { save.autoFire = !save.autoFire; play('select'); }
   if (e.code === 'Backquote' && !e.repeat) { cycleDev(); return; }
   if (dev.on && !e.repeat && !resetAsk && devKey(e.code)) return;
 
+  if (state === 'arcade') {
+    if ((e.code === 'Space' || e.code === 'Enter') && arcadeZoom < 0) { arcadeZoom = 0; play('coin'); }
+    return;
+  }
   if (state === 'shop') {
     const c = e.code;
     if (resetAsk) {
@@ -4945,11 +5759,15 @@ addEventListener('keydown', e => {
     else if (c === 'ArrowLeft' || c === 'KeyA') shopNav(-1, 0);
     else if (c === 'ArrowRight' || c === 'KeyD') shopNav(1, 0);
     else if (c === 'Space' && !e.repeat && acceptT <= 0) shopActivate();
-    else if ((c === 'KeyL' || c === 'Enter') && !e.repeat && acceptT <= 0) resetGame();
+    else if ((c === 'KeyL' || c === 'Enter') && !e.repeat && acceptT <= 0) resetGame(true);
     else if ((c === 'Escape' || c === 'KeyT') && !e.repeat) state = 'title';
     return;
   }
 
+  if (state === 'launch') {
+    if (e.code === 'Space') orderLaunch();
+    return;
+  }
   const active = state === 'intro' || state === 'play' || state === 'cleared';
   if (paused && resetAsk) {
     if (e.code === 'KeyY') resetFromPause();
@@ -4965,14 +5783,26 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyH' && state === 'title') openShop();
   if (e.code === 'KeyI' && state === 'title') { importSave(); return; }
 
+  if (story && (state === 'briefing' || state === 'ending')) {
+    // ENTER is the fire button, so only the briefing lets it skip; ESC skips either
+    if (e.code === 'Space') { advanceStory(); return; }
+    if (e.code === 'Escape' || (e.code === 'Enter' && state === 'briefing')) { skipStory(); return; }
+  }
   if (e.code === 'Space' || e.code === 'Enter') {
-    if (state === 'title') resetGame();
+    if (state === 'title') startBriefing();
     else if (state === 'gameover' && acceptT <= 0) openShop();
-    else if (e.code === 'Space' && !paused) useBomb();
+    else if (e.code === 'Space' && !paused && state !== 'ending') useBomb();
     else if (e.code === 'Enter' && !paused) spaceQueued = true;
   }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
+// the arcade cabinet turns toward the mouse; it settles back to centre when the mouse leaves
+addEventListener('mousemove', e => {
+  const r = cv.getBoundingClientRect();
+  mouseAim.x = Math.max(-1, Math.min(1, ((e.clientX - r.left) / r.width) * 2 - 1));
+  mouseAim.y = Math.max(-1, Math.min(1, ((e.clientY - r.top) / r.height) * 2 - 1));
+});
+document.addEventListener('mouseleave', () => { mouseAim.x = 0; mouseAim.y = 0; });
 addEventListener('blur', () => {
   for (const k in keys) keys[k] = false;
   if (state === 'intro' || state === 'play' || state === 'cleared') paused = true;

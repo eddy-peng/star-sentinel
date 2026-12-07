@@ -23,6 +23,10 @@ A retro pixel-art vertical space shooter that runs in the browser. It's a single
 
 ## Features
 
+- Opens on a 3D arcade cabinet; SPACE zooms into its screen to reach the title screen
+- A story briefing before wave 1 (SPACE to advance, ENTER to skip) and a homecoming message once Earth is retaken
+- Every run launches from the Lunar Station hangar bay, with Admiral Hale on the wall monitor: press SPACE to open the doors and launch (launching from the hangar menu opens them automatically)
+- Admiral Hale also gives advice from a comms strip in the hangar menu
 - 30 waves, with a huge multi-part boss every 5th wave
 - Hangar modules: shield, stealth cloak, wingtip-booster dodge, hull plating and bomb rack, in up to 3 slots
 - Bombs clear the screen and deal heavy damage to bosses
